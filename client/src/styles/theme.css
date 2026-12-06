@@ -1,0 +1,341 @@
+@import 'tailwindcss';
+
+/* DESIGN.md §4 — Dorak's exact palette. The navy scale is the one sampled
+   from the MNU emblem (#04143b); never revive the older #122f4a navy. */
+@theme {
+  --color-mnu-700: #04143b;
+  --color-mnu-600: #061d56;
+  --color-mnu-500: #082773;
+  --color-mnu-100: #a9c0f9;
+  --color-mnu-50: #d1defc;
+
+  --color-mnu-gold: #d4af37;
+  --color-mnu-gold-light: #e6c65c;
+  --color-mnu-gold-tint: #fbf6e0;
+
+  --color-mnu-emerald: #10b981;
+
+  --font-cairo: 'Cairo', sans-serif;
+
+  --text-display-kpi: 30px;
+  --text-h1: 24px;
+  --text-h2: 18px;
+  --text-h3: 16px;
+  --text-body: 15px;
+  --text-body-sm: 13px;
+  --text-caption: 12px;
+}
+
+:root {
+  /* Surfaces */
+  --color-bg-app: #f4f7fa;
+  --color-bg-app-end: #e9eef5;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+
+  /* Header */
+  --glass-nav: rgba(4, 20, 59, 0.95);
+
+  /* Typography */
+  --color-text-primary: #0f172a;
+  --color-text-body: #1e293b;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-text-on-navy: #ffffff;
+  --color-text-on-gold: #04143b;
+
+  /* Borders & focus */
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  --color-focus-ring: rgba(212, 175, 55, 0.45);
+
+  /* Semantic feedback */
+  --color-success-fg: #14532d;
+  --color-success-bg: #dcfce7;
+  --color-success-border: #86efac;
+  --color-success-solid: #15803d;
+  --color-warning-fg: #78350f;
+  --color-warning-bg: #fef3c7;
+  --color-warning-border: #fcd34d;
+  --color-warning-solid: #b45309;
+  --color-danger-fg: #7f1d1d;
+  --color-danger-bg: #fee2e2;
+  --color-danger-border: #fca5a5;
+  --color-danger-solid: #b91c1c;
+  --color-info-fg: #04143b;
+  --color-info-bg: #dbeafe;
+  --color-info-border: #93c5fd;
+  --color-info-solid: #082773;
+  --color-neutral-fg: #334155;
+  --color-neutral-bg: #f1f5f9;
+  --color-neutral-border: #cbd5e1;
+
+  /* DESIGN.md §6 — radius & elevation */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 9999px;
+
+  --shadow-card: 0 1px 3px rgba(4, 20, 59, 0.06), 0 1px 2px rgba(4, 20, 59, 0.04);
+  --shadow-card-hover: 0 6px 16px rgba(4, 20, 59, 0.09);
+  --shadow-topbar: 0 2px 8px rgba(4, 20, 59, 0.18);
+  --shadow-dock: 0 -2px 12px rgba(4, 20, 59, 0.22);
+  --shadow-modal: 0 20px 40px rgba(4, 20, 59, 0.24);
+}
+
+html {
+  letter-spacing: 0;
+}
+
+body {
+  font-family: var(--font-cairo);
+  background: linear-gradient(135deg, #f4f7fa 0%, #e9eef5 100%);
+  min-height: 100vh;
+  color: var(--color-text-body);
+  line-height: 1.6;
+}
+
+/* System fonts must never leak into form controls (DESIGN.md §5). */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Prevent iOS auto-zoom on focus (DESIGN.md §5). */
+@media (max-width: 1023px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Dorak scrollbar: 6px thin, light track, navy thumb. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+::-webkit-scrollbar-thumb {
+  background: #04143b;
+  border-radius: 10px;
+}
+
+/* DESIGN.md §4.2 glass surfaces. */
+.glass-nav {
+  background: var(--glass-nav);
+  backdrop-filter: blur(10px);
+}
+.glass-card {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 10px 30px rgba(8, 39, 115, 0.08);
+}
+
+/* DESIGN.md §7.3 standard card. No coloured top strips, ever. */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 20px 24px;
+}
+@media (max-width: 767px) {
+  .card {
+    padding: 16px;
+  }
+}
+@media (max-width: 390px) {
+  .card {
+    padding: 14px;
+  }
+}
+
+/* Latin codes/tokens (CCTV, HP-G-ACS-001, dates) stay LTR inside RTL text. */
+.bidi-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* DESIGN.md §5 type roles (desktop sizes; mobile steps down). */
+.type-display-kpi {
+  font-size: var(--text-display-kpi);
+  font-weight: 800;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.type-h1 {
+  font-size: var(--text-h1);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.type-h2 {
+  font-size: var(--text-h2);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.type-h3 {
+  font-size: var(--text-h3);
+  font-weight: 600;
+  line-height: 1.35;
+}
+@media (max-width: 767px) {
+  .type-display-kpi {
+    font-size: 24px;
+  }
+  .type-h1 {
+    font-size: 20px;
+  }
+  .type-h2 {
+    font-size: 17px;
+  }
+  .type-h3 {
+    font-size: 15px;
+  }
+}
+
+/* DESIGN.md §8 buttons. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  padding-inline: 16px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  font-size: 14px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 767px) {
+  .btn {
+    height: 44px;
+  }
+}
+.btn-primary {
+  background: #04143b;
+  color: #ffffff;
+  border-color: #04143b;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #061d56;
+}
+.btn-gold {
+  background: #d4af37;
+  color: #04143b;
+  font-weight: 700;
+  border-color: #d4af37;
+}
+.btn-gold:hover:not(:disabled) {
+  background: #e6c65c;
+}
+.btn-secondary {
+  background: #ffffff;
+  color: #04143b;
+  border-color: #cbd5e1;
+}
+.btn-secondary:hover:not(:disabled) {
+  background: #f4f7fa;
+}
+.btn-ghost {
+  background: transparent;
+  color: #04143b;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: #d1defc;
+}
+.btn-danger {
+  background: #b91c1c;
+  color: #ffffff;
+  border-color: #b91c1c;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* DESIGN.md §10.4 — table on ≥768px, stacked cards below. */
+.data-table-row:hover {
+  background: #f4f7fa;
+}
+.data-cards-wrap {
+  display: none;
+}
+@media (max-width: 767px) {
+  .data-table-wrap {
+    display: none;
+  }
+  .data-cards-wrap {
+    display: block;
+  }
+}
+
+/* DESIGN.md §10.9 — modal panel centres on desktop. */
+@media (min-width: 768px) {
+  .modal-panel {
+    max-width: 560px;
+    border-radius: 18px;
+    margin: auto;
+  }
+}
+
+/* DESIGN.md §6/§7 — shell container + responsive shell switch at 1024px. */
+.app-container {
+  max-width: 1360px;
+  margin-inline: auto;
+  padding-inline: 24px;
+  width: 100%;
+}
+@media (max-width: 767px) {
+  .app-container {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 390px) {
+  .app-container {
+    padding-inline: 12px;
+  }
+}
+.app-main {
+  padding-top: 4px;
+}
+@media (max-width: 1023px) {
+  .app-main {
+    padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+}
+.shell-desktop-only {
+  display: none;
+}
+.shell-mobile-only {
+  display: block;
+}
+@media (min-width: 1024px) {
+  .shell-desktop-only {
+    display: block;
+  }
+  .shell-mobile-only {
+    display: none;
+  }
+}
