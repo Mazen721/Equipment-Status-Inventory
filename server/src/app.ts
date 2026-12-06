@@ -1,0 +1,60 @@
+import compression from 'compression';
+import cors from 'cors';
+import express, { type Express } from 'express';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+import { env } from './config/env.js';
+import { apiNotFoundHandler, errorHandler } from './middleware/error-handler.js';
+import { auditRouter } from './routes/audit.routes.js';
+import { authRouter } from './routes/auth.routes.js';
+import { filesRouter } from './routes/files.routes.js';
+import { notificationsRouter } from './routes/notifications.routes.js';
+import { computeUploadUsage } from './services/storage-usage.js';
+
+// CORS (research §3): only the explicit CLIENT_URL, localhost in dev, and —
+// strictly when ALLOW_VERCEL_PREVIEWS=true — preview hosts of THIS project
+// slug. Bare *.vercel.app matching is forbidden.
+function isAllowedOrigin(origin: string): boolean {
+  if (origin === env.clientUrl) return true;
+  if (!env.isProduction && origin === 'http://localhost:5173') return true;
+  if (env.allowVercelPreviews) {
+    const previewPattern = new RegExp(
+      `^https://${env.vercelProjectSlug}(-[a-z0-9-]+)?\\.vercel\\.app$`,
+    );
+    return previewPattern.test(origin);
+  }
+  return false;
+}
+
+export function createApp(): Express {
+  const app = express();
+  app.use(helmet());
+  app.use(compression());
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // Non-browser callers (health probes, curl) send no Origin header.
+        callback(null, origin == null || isAllowedOrigin(origin));
+      },
+    }),
+  );
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', async (_req, res) => {
+    const usage = await computeUploadUsage();
+    res.json({
+      status: 'ok',
+      db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      uploadVolumeUsagePct: usage.usagePct,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.use('/api/auth', authRouter);
+  app.use('/api/audit', auditRouter);
+  app.use('/api/notifications', notificationsRouter);
+  app.use('/api/files', filesRouter);
+  app.use('/api', apiNotFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

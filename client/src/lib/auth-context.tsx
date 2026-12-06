@@ -1,0 +1,115 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { UserRole } from 'shared';
+import { wipeOfflineDatabase } from '../offline/db.js';
+import { apiGet, apiPost, clearStoredToken, getStoredToken, storeToken } from './api-client.js';
+
+export interface SessionUser {
+  id: string;
+  username: string;
+  fullNameAr: string;
+  titleAr: string;
+  role: UserRole;
+  mustChangePassword: boolean;
+}
+
+interface AuthContextValue {
+  user: SessionUser | null;
+  isRestoring: boolean;
+  unreadCount: number;
+  login: (identifier: string, password: string) => Promise<SessionUser>;
+  logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  refreshUnreadCount: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+interface SessionResponse {
+  user: SessionUser;
+  unreadNotifications?: number;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [isRestoring, setIsRestoring] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const refreshUnreadCount = useCallback(async () => {
+    try {
+      const session = await apiGet<SessionResponse>('/auth/me');
+      setUnreadCount(session.unreadNotifications ?? 0);
+    } catch {
+      setUnreadCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreSession() {
+      if (getStoredToken() == null) {
+        setIsRestoring(false);
+        return;
+      }
+      try {
+        const session = await apiGet<SessionResponse>('/auth/me');
+        if (!cancelled) {
+          setUser(session.user);
+          setUnreadCount(session.unreadNotifications ?? 0);
+        }
+      } catch {
+        clearStoredToken();
+        if (!cancelled) setUser(null);
+      } finally {
+        if (!cancelled) setIsRestoring(false);
+      }
+    }
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const login = useCallback(async (identifier: string, password: string): Promise<SessionUser> => {
+    const response = await apiPost<{ token: string; user: SessionUser }>('/auth/login', {
+      identifier,
+      password,
+    });
+    storeToken(response.token);
+    setUser(response.user);
+    void refreshUnreadCount();
+    return response.user;
+  }, [refreshUnreadCount]);
+
+  const logout = useCallback(async () => {
+    try {
+      await apiPost('/auth/logout');
+    } catch {
+      // Local logout always wins: token and offline data are wiped regardless.
+    }
+    clearStoredToken();
+    await wipeOfflineDatabase();
+    setUser(null);
+    setUnreadCount(0);
+  }, []);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const response = await apiPost<{ user: SessionUser }>('/auth/change-password', {
+      currentPassword,
+      newPassword,
+    });
+    setUser(response.user);
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, isRestoring, unreadCount, login, logout, changePassword, refreshUnreadCount }),
+    [user, isRestoring, unreadCount, login, logout, changePassword, refreshUnreadCount],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const context = useContext(AuthContext);
+  if (context == null) throw new Error('useAuth must be used inside AuthProvider');
+  return context;
+}

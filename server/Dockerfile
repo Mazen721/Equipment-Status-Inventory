@@ -1,0 +1,30 @@
+# Multi-stage build (contracts/shared-schemas-and-cloud-iac.md §3.3):
+# dependencies are installed once at the repo root (npm workspaces hoisting),
+# the server is compiled, dev dependencies are pruned, and the runtime image
+# runs as the non-root `node` user with the /data/uploads volume directory.
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY shared/package.json shared/
+COPY server/package.json server/
+COPY client/package.json client/
+RUN npm ci
+COPY shared shared
+COPY server server
+RUN npm run build:server
+RUN npm prune --omit=dev
+
+FROM node:22-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/node_modules node_modules
+COPY --from=build /app/shared shared
+COPY --from=build /app/server/dist server/dist
+COPY --from=build /app/server/package.json server/
+RUN mkdir -p /data/uploads && chown -R node:node /data/uploads /app
+USER node
+EXPOSE 4000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:4000/api/health || exit 1
+CMD ["node", "server/dist/index.js"]

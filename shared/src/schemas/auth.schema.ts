@@ -29,8 +29,10 @@ export const userDirectoryItemDTOSchema = z.object({
 });
 export type UserDirectoryItemDTO = z.infer<typeof userDirectoryItemDTOSchema>;
 
+// Login accepts an email OR a username (contracts/rest-api.md §1:
+// `{ identifier, password }`).
 export const loginRequestSchema = z.object({
-  username: z.string().min(1),
+  identifier: z.string().min(1),
   password: z.string().min(1),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
