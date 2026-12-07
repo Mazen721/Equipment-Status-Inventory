@@ -1,8 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
+import type { UserRole } from 'shared';
 import BrandLockup from '../components/shell/BrandLockup.js';
-import { ApiError } from '../lib/api-client.js';
+import { ApiError, apiGet } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
+
+const DEMO_ROLE_BUTTONS: readonly { role: UserRole; labelAr: string }[] = [
+  { role: 'admin', labelAr: 'دخول تجريبي — مدير النظام' },
+  { role: 'inspector', labelAr: 'دخول تجريبي — مهندس الفحص' },
+  { role: 'executive', labelAr: 'دخول تجريبي — الإدارة التنفيذية' },
+];
 
 const inputStyle = {
   width: '100%',
@@ -27,8 +34,41 @@ const labelStyle = {
 // mustChangePassword is set, the server answers 403 PASSWORD_CHANGE_REQUIRED
 // for every other endpoint, so this page is the only way forward.
 export default function LoginPage() {
-  const { user, login, changePassword } = useAuth();
+  const { user, login, demoLogin, changePassword } = useAuth();
   const navigate = useNavigate();
+  const [demoLoginEnabled, setDemoLoginEnabled] = useState(false);
+  const [demoRolePending, setDemoRolePending] = useState<UserRole | null>(null);
+
+  // The demo buttons exist only when the server advertises the showcase
+  // flag on its public health surface (ENABLE_DEMO_LOGIN=true server-side).
+  useEffect(() => {
+    let cancelled = false;
+    async function loadPublicConfig() {
+      try {
+        const health = await apiGet<{ demoLoginEnabled?: boolean }>('/health');
+        if (!cancelled) setDemoLoginEnabled(health.demoLoginEnabled === true);
+      } catch {
+        if (!cancelled) setDemoLoginEnabled(false);
+      }
+    }
+    void loadPublicConfig();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleDemoLogin(role: UserRole) {
+    setErrorMessage(null);
+    setDemoRolePending(role);
+    try {
+      await demoLogin(role);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setErrorMessage(err instanceof ApiError ? err.message : 'تعذر الاتصال بالخادم');
+    } finally {
+      setDemoRolePending(null);
+    }
+  }
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -163,6 +203,7 @@ export default function LoginPage() {
             </button>
           </form>
         ) : (
+          <>
           <form onSubmit={handleLogin}>
             <div style={{ marginBottom: '14px' }}>
               <label style={labelStyle} htmlFor="identifier">اسم المستخدم أو البريد الجامعي</label>
@@ -192,6 +233,40 @@ export default function LoginPage() {
               {isSubmitting ? 'جارٍ تسجيل الدخول…' : 'تسجيل الدخول'}
             </button>
           </form>
+
+          {demoLoginEnabled && (
+            <div style={{ marginTop: '22px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  marginBottom: '12px',
+                  color: 'var(--color-text-secondary)',
+                  fontSize: '13px',
+                }}
+              >
+                <span style={{ flex: 1, height: '1px', background: 'var(--color-border-strong)' }} />
+                أو جرّب المنصة مباشرة
+                <span style={{ flex: 1, height: '1px', background: 'var(--color-border-strong)' }} />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {DEMO_ROLE_BUTTONS.map(({ role, labelAr }) => (
+                  <button
+                    key={role}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ width: '100%' }}
+                    disabled={demoRolePending != null}
+                    onClick={() => void handleDemoLogin(role)}
+                  >
+                    {demoRolePending === role ? 'جارٍ الدخول…' : labelAr}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
     </div>

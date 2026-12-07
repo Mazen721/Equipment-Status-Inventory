@@ -17,6 +17,7 @@ interface AuthContextValue {
   isRestoring: boolean;
   unreadCount: number;
   login: (identifier: string, password: string) => Promise<SessionUser>;
+  demoLogin: (role: UserRole) => Promise<SessionUser>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshUnreadCount: () => Promise<void>;
@@ -80,6 +81,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return response.user;
   }, [refreshUnreadCount]);
 
+  // Showcase sign-in: the server only honours this when it runs with
+  // ENABLE_DEMO_LOGIN=true (the login page hides the buttons otherwise).
+  const demoLogin = useCallback(
+    async (role: UserRole): Promise<SessionUser> => {
+      const response = await apiPost<{ token: string; user: SessionUser }>('/auth/demo-login', {
+        role,
+      });
+      storeToken(response.token);
+      setUser(response.user);
+      void refreshUnreadCount();
+      return response.user;
+    },
+    [refreshUnreadCount],
+  );
+
   const logout = useCallback(async () => {
     try {
       await apiPost('/auth/logout');
@@ -101,8 +117,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isRestoring, unreadCount, login, logout, changePassword, refreshUnreadCount }),
-    [user, isRestoring, unreadCount, login, logout, changePassword, refreshUnreadCount],
+    () => ({
+      user,
+      isRestoring,
+      unreadCount,
+      login,
+      demoLogin,
+      logout,
+      changePassword,
+      refreshUnreadCount,
+    }),
+    [user, isRestoring, unreadCount, login, demoLogin, logout, changePassword, refreshUnreadCount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

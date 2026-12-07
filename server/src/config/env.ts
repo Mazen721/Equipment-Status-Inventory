@@ -21,6 +21,7 @@ const envSchema = z.object({
   ALLOW_VERCEL_PREVIEWS: booleanFromEnv.default(false),
   VERCEL_PROJECT_SLUG: z.string().min(1).default('mnu-low-current'),
   SEED_DEMO_USERS: booleanFromEnv.default(false),
+  ENABLE_DEMO_LOGIN: booleanFromEnv.default(false),
   SCHEDULER_ENABLED: booleanFromEnv.default(true),
 });
 
@@ -38,6 +39,7 @@ export interface ServerEnv {
   allowVercelPreviews: boolean;
   vercelProjectSlug: string;
   seedDemoUsers: boolean;
+  enableDemoLogin: boolean;
   schedulerEnabled: boolean;
 }
 
@@ -62,6 +64,7 @@ function parseEnv(source: NodeJS.ProcessEnv): ServerEnv {
     allowVercelPreviews: parsed.ALLOW_VERCEL_PREVIEWS,
     vercelProjectSlug: parsed.VERCEL_PROJECT_SLUG,
     seedDemoUsers: parsed.SEED_DEMO_USERS,
+    enableDemoLogin: parsed.ENABLE_DEMO_LOGIN,
     schedulerEnabled: parsed.SCHEDULER_ENABLED,
   };
 }

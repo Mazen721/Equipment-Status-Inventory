@@ -42,6 +42,8 @@
    - `7` MOHESR Section A DC electromechanical rows (with placeholder `اسم الجهة او المقاول` treated as empty) + `33` Section B equipment batches mapped row-by-row to canonical MOHESR categories (all `33` raw `"Delivered"` rows mapped `1-to-1` to `delivered_not_approved`)
    - `153` MOHESR Digital Readiness V2 items across `6` Sections and `20` storage sub-tables (`2.C_D` merged) paired with reviewed Arabic prompts from `server/src/seed/data/readiness-prompts-ar.json`
    - **Edit-Preserving Re-Seed Check**: Re-running `npm run seed` a second time completes with `0` duplicate documents created; any record edited by a user (`userModifiedAt !== null`) is NEVER overwritten and is reported under `skipped_user_modified`.
+4b. **Showcase / demo run (optional, local only)**: With `SEED_DEMO_USERS=true` the seed additionally plants the whole showcase story — demo handover plans/points/obstacles with a full obstacle lifecycle (open, in progress, one overdue, one awaiting re-test, one closed), inspection records behind every non-pending point (several dated **today**, so today's Daily Handover report is populated), one small Building E × CCTV plan carried to **final approval** with a frozen `HandoverApprovalSnapshot` (the Final Handover Certificate renders real content), two readiness remediation actions on real gap items, and demo notifications. None of this exists when `SEED_DEMO_USERS=false`: the production seed is exactly the canonical dataset above (`241 / 33+7 / 153`, zero demo handover or inspection content).
+   - **Demo login**: Start the server with `ENABLE_DEMO_LOGIN=true` (in `server/.env`) and the login page shows three extra buttons — «دخول تجريبي — مدير النظام / مهندس الفحص / الإدارة التنفيذية» — that sign in the matching seeded demo account with **no password** via `POST /api/auth/demo-login` (rate-limited like password login; the forced password change does not apply to demo sessions, while password login for the same accounts still forces it). The server advertises the flag as `demoLoginEnabled` on `GET /api/health`; with the flag off the endpoint answers `404` and the buttons stay hidden. **Production keeps both flags off** (`.railway/railway.ts` pins `SEED_DEMO_USERS="false"` and `ENABLE_DEMO_LOGIN="false"`).
 5. **Start full stack in development**:
    ```powershell
    npm run dev
@@ -55,7 +57,7 @@
 
 1. **Railway Backend + MongoDB + Uploads Volume + Scheduler (`.railway/railway.ts`)**:
    - Verify no legacy `railway.json` or `railway.toml` exists in the repository.
-   - Confirm `.railway/railway.ts` wires `api` to `server/Dockerfile` (repo-root build context, `node server/dist/index.js` start command, MongoDB readiness ordering), sets `SEED_DEMO_USERS="false"`, `ALLOW_VERCEL_PREVIEWS="false"`, `VERCEL_PROJECT_SLUG="mnu-low-current"`, `UPLOAD_QUOTA_ALERT_PCT="80"`, and `SCHEDULER_ENABLED="true"`.
+   - Confirm `.railway/railway.ts` wires `api` to `server/Dockerfile` (repo-root build context, `node server/dist/index.js` start command, MongoDB readiness ordering), sets `SEED_DEMO_USERS="false"`, `ENABLE_DEMO_LOGIN="false"`, `ALLOW_VERCEL_PREVIEWS="false"`, `VERCEL_PROJECT_SLUG="mnu-low-current"`, `UPLOAD_QUOTA_ALERT_PCT="80"`, and `SCHEDULER_ENABLED="true"`.
    - Preview and apply infrastructure:
      ```powershell
      railway config plan

@@ -304,17 +304,25 @@ async function main(): Promise<void> {
   const typedSpacesByBuildingCode = new Map(
     [...spacesByBuildingCode.entries()].map(([code, spaces]) => [code, [...spaces]]),
   );
-  await seedHandoverDemo(
-    {
-      buildingsByCode,
-      systemsByCode,
-      vendorsByCode,
-      spacesByBuildingCode: typedSpacesByBuildingCode,
-      adminUserId: adminUser?._id.toString() ?? null,
-      inspectorUserId: inspectorUser?._id.toString() ?? null,
-    },
-    countsFor('handoverDemo'),
-  );
+  // The handover demo (plans, points, obstacles, inspections, the approved
+  // showcase plan, demo files) is showcase content, not canonical data: it
+  // is planted ONLY together with the demo accounts (SEED_DEMO_USERS=true)
+  // so a production seed stays exactly the verified canonical dataset.
+  if (!env.seedDemoUsers) {
+    console.log('[seed] SEED_DEMO_USERS=false — handover demo skipped');
+  } else {
+    await seedHandoverDemo(
+      {
+        buildingsByCode,
+        systemsByCode,
+        vendorsByCode,
+        spacesByBuildingCode: typedSpacesByBuildingCode,
+        adminUserId: adminUser?._id.toString() ?? null,
+        inspectorUserId: inspectorUser?._id.toString() ?? null,
+      },
+      countsFor('handoverDemo'),
+    );
+  }
 
   const [spaceCount, equipmentCount, dcCount, readinessCount] = await Promise.all([
     SpaceModel.countDocuments(),

@@ -88,11 +88,71 @@ describe('canonical MNU seed (T028–T032)', () => {
     expect(readinessItems.every((item) => typeof item.promptAr === 'string' && item.promptAr.length > 0)).toBe(true);
 
     expect(await collection('users').countDocuments()).toBe(3);
-    expect(await collection('handoverplans').countDocuments()).toBe(3);
-    expect(await collection('handoverpoints').countDocuments()).toBe(14);
-    expect(await collection('obstacles').countDocuments()).toBe(3);
+    expect(await collection('handoverplans').countDocuments()).toBe(4);
+    expect(await collection('handoverpoints').countDocuments()).toBe(17);
+    expect(await collection('obstacles').countDocuments()).toBe(6);
     expect(await collection('floorplans').countDocuments()).toBe(1);
     expect(await collection('engineeringdocuments').countDocuments()).toBe(1);
+  });
+
+  it('plants the rich showcase demo: inspections, lifecycle variety, an approved plan, remediation', async () => {
+    // 10 point inspections + 1 obstacle re-test, all by the demo inspector.
+    expect(await collection('inspectionrecords').countDocuments()).toBe(11);
+    const todayStart = new Date();
+    todayStart.setUTCHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart.getTime() + 86_400_000);
+    const todaysInspections = await collection('inspectionrecords').countDocuments({
+      syncedAt: { $gte: todayStart, $lt: todayEnd },
+      syncOutcome: { $ne: 'duplicate_noop' },
+    });
+    expect(todaysInspections).toBeGreaterThanOrEqual(5);
+
+    // Obstacle lifecycle variety: closed + awaiting_retest + one overdue.
+    const obstacles = await collection('obstacles').find().toArray();
+    const byStatus = new Map<string, number>();
+    for (const obstacle of obstacles) {
+      byStatus.set(obstacle.status as string, (byStatus.get(obstacle.status as string) ?? 0) + 1);
+    }
+    expect(byStatus.get('closed')).toBe(1);
+    expect(byStatus.get('awaiting_retest')).toBe(1);
+    expect(byStatus.get('in_progress')).toBe(1);
+    expect(byStatus.get('open')).toBe(3);
+    const overdue = obstacles.filter(
+      (obstacle) =>
+        ['open', 'in_progress', 'awaiting_retest'].includes(obstacle.status as string) &&
+        (obstacle.targetDeadline as Date).getTime() < Date.now(),
+    );
+    expect(overdue).toHaveLength(1);
+
+    // The separate E×CCTV demo plan is finally approved with a frozen
+    // snapshot; the original 14-point story is untouched (4/3/7).
+    expect(await collection('handoverapprovalsnapshots').countDocuments()).toBe(1);
+    const approvedPlans = await collection('handoverplans')
+      .find({ approvalStatus: 'approved' })
+      .toArray();
+    expect(approvedPlans).toHaveLength(1);
+    const snapshot = await collection('handoverapprovalsnapshots').findOne();
+    expect(snapshot?.buildingCode).toBe('E');
+    expect(snapshot?.systemCode).toBe('CCTV');
+    expect(snapshot?.summaryMetrics?.totalPoints).toBe(3);
+    expect(snapshot?.summaryMetrics?.passedPoints).toBe(3);
+    const points = await collection('handoverpoints').find().toArray();
+    const statusCounts = { passed: 0, blocked: 0, pending: 0 } as Record<string, number>;
+    for (const point of points) statusCounts[point.status as string] += 1;
+    expect(statusCounts).toEqual({ passed: 7, blocked: 3, pending: 7 });
+
+    // Two remediation actions on real gap items: one vendor-owned, one
+    // user-owned; canonical item responses are untouched.
+    const withRemediation = await collection('readinessitems')
+      .find({ 'remediationAction.description': { $exists: true, $ne: '' } })
+      .toArray();
+    expect(withRemediation).toHaveLength(2);
+    const ownerTypes = withRemediation.map((item) => item.remediationAction?.ownerType).sort();
+    expect(ownerTypes).toEqual(['user', 'vendor']);
+
+    // The natural demo notifications exist (overdue for admin, retest for
+    // the inspector).
+    expect(await collection('notifications').countDocuments()).toBeGreaterThanOrEqual(2);
   });
 
   it('applies the A218 realignment override and the Building G door mapping', async () => {
@@ -120,7 +180,9 @@ describe('canonical MNU seed (T028–T032)', () => {
     expect(await collection('equipmentitems').countDocuments()).toBe(33);
     expect(await collection('readinessitems').countDocuments()).toBe(153);
     expect(await collection('users').countDocuments()).toBe(3);
-    expect(await collection('obstacles').countDocuments()).toBe(3);
+    expect(await collection('obstacles').countDocuments()).toBe(6);
+    expect(await collection('inspectionrecords').countDocuments()).toBe(11);
+    expect(await collection('handoverapprovalsnapshots').countDocuments()).toBe(1);
   });
 
   it('never overwrites a user-edited record (skipped_user_modified)', async () => {

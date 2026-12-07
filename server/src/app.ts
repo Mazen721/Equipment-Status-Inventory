@@ -62,6 +62,9 @@ export function createApp(): Express {
       status: 'ok',
       db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
       uploadVolumeUsagePct: usage.usagePct,
+      // Public showcase flag: the login page renders its demo-login buttons
+      // only when the server was started with ENABLE_DEMO_LOGIN=true.
+      demoLoginEnabled: env.enableDemoLogin,
       timestamp: new Date().toISOString(),
     });
   });

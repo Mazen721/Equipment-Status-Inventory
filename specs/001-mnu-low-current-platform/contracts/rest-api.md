@@ -5,7 +5,7 @@
 - Vercel production: `VITE_API_URL=https://<railway-api-domain>/api`
 - `client/src/lib/api-client.ts` ALWAYS appends resource paths **without** a leading `/api` (e.g., `${VITE_API_URL}/buildings`, `${VITE_API_URL}/inspections/sync`).
 
-**Authentication (Single Mechanism)**: `Authorization: Bearer <jwt>` **ONLY** (cookie-based auth is forbidden). All routes except `GET /api/health` and `POST /api/auth/login` require a valid JWT AND **re-check `user.isActive === true` against MongoDB on every request** (returning `401 UNAUTHORIZED` immediately if deactivated).  
+**Authentication (Single Mechanism)**: `Authorization: Bearer <jwt>` **ONLY** (cookie-based auth is forbidden). All routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/auth/demo-login` (showcase-gated, see §1) require a valid JWT AND **re-check `user.isActive === true` against MongoDB on every request** (returning `401 UNAUTHORIZED` immediately if deactivated).  
 **Login Rate Limiting**: `POST /api/auth/login` enforces `express-rate-limit` (e.g., `10` requests per `15` minutes per IP + normalized identifier), returning `429 RATE_LIMITED` with an Arabic cooldown message.  
 **CORS Policy**: Allows ONLY explicit `CLIENT_URL` (plus `http://localhost:5173` in non-production) and project-scoped Vercel previews matching `^https://<VERCEL_PROJECT_SLUG>(-[a-z0-9-]+)?\.vercel\.app$` ONLY when `ALLOW_VERCEL_PREVIEWS=true` (defaults to `false` in production IaC). Bare `*.vercel.app` matching is strictly forbidden.  
 **Transactional Audit Integrity**: Every mutating endpoint commits its data write AND its append-only `AuditEntry` inside **one MongoDB transaction** (or an equivalent transactional outbox rule on single-node dev instances). Logins, authenticated file downloads, and report exports also write `AuditEntry` records.  
@@ -32,8 +32,9 @@
 
 | Method & Path | Roles | Purpose & Contract |
 |---------------|-------|--------------------|
-| `GET /api/health` | Public | Railway/uptime probe → `{ status: "ok", db: "connected", uploadVolumeUsagePct, timestamp }` |
+| `GET /api/health` | Public | Railway/uptime probe → `{ status: "ok", db: "connected", uploadVolumeUsagePct, demoLoginEnabled, timestamp }` (`demoLoginEnabled` mirrors the server's `ENABLE_DEMO_LOGIN` flag so the login page can show/hide its demo buttons) |
 | `POST /api/auth/login` | Public *(rate-limited)* | `{ identifier, password }` → `{ token, user: UserDTO }` (internal staff only; writes login `AuditEntry`; if `user.mustChangePassword === true`, client redirects to forced password-change flow before accessing data routes) |
+| `POST /api/auth/demo-login` | Public *(rate-limited)* | Showcase only — exists **only** when the server runs with `ENABLE_DEMO_LOGIN=true` (otherwise `404 NOT_FOUND`, exactly like an unknown route). `{ role }` → `{ token, user: UserDTO }` for that role's seeded demo account (planted only under `SEED_DEMO_USERS=true`; a missing/inactive demo account answers a clean Arabic `404`). No password is accepted or required; the issued token carries a demo-session claim so the forced password-change gate never applies to it, while password login for the same accounts is unchanged. Writes a login `AuditEntry` («تسجيل الدخول التجريبي») |
 | `POST /api/auth/change-password` | All (`admin`, `inspector`, `executive`) | `{ currentPassword, newPassword }` → clears `mustChangePassword: false` + transactional `AuditEntry` |
 | `GET /api/auth/me` | All (active) | Current authenticated `UserDTO` + unread notification count |
 | `POST /api/auth/logout` | All (active) | Records sign-out `AuditEntry`; **client MUST immediately wipe Dexie IndexedDB (`assignedPointsCache`, `offlineInspectionQueue`, `offlinePhotoBlobs`), photo blobs, and stored Bearer token** (shared field tablets) |

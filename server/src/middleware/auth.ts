@@ -11,11 +11,18 @@ import { AppError, forbiddenError, unauthorizedError } from './error-handler.js'
 // every request, so deactivation revokes access immediately.
 export interface AuthenticatedRequest extends Request {
   user: UserDTO;
+  // True only for sessions issued by POST /api/auth/demo-login. A demo
+  // session never trips the forced password-change gate: the seeded demo
+  // accounts keep mustChangePassword=true in the database (password login
+  // behaviour is unchanged), but a passwordless showcase sign-in must land
+  // directly inside the platform.
+  demoSession?: boolean;
 }
 
 interface JwtPayload {
   sub: string;
   role: UserRole;
+  demo?: boolean;
 }
 
 export function toUserDTO(user: UserDocument): UserDTO {
@@ -34,8 +41,15 @@ export function toUserDTO(user: UserDocument): UserDTO {
   };
 }
 
-export function signAccessToken(user: UserDocument): string {
-  const payload: JwtPayload = { sub: user._id.toString(), role: user.role };
+export function signAccessToken(
+  user: UserDocument,
+  options?: { demoSession?: boolean },
+): string {
+  const payload: JwtPayload = {
+    sub: user._id.toString(),
+    role: user.role,
+    ...(options?.demoSession === true ? { demo: true } : {}),
+  };
   return jwt.sign(payload, env.jwtSecret, {
     expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'],
   });
@@ -62,7 +76,16 @@ export async function requireAuth(
     if (user == null || !user.isActive) {
       throw unauthorizedError('الحساب غير موجود أو تم إيقافه');
     }
-    (req as AuthenticatedRequest).user = toUserDTO(user);
+    const authReq = req as AuthenticatedRequest;
+    const dto = toUserDTO(user);
+    if (payload.demo === true) {
+      // Demo session: report the account as ready-to-use so neither the
+      // client nor requirePasswordChanged sends the visitor to the forced
+      // password-change flow. The stored flag itself is untouched.
+      authReq.demoSession = true;
+      dto.mustChangePassword = false;
+    }
+    authReq.user = dto;
     next();
   } catch (err) {
     next(err);
@@ -75,7 +98,12 @@ export function requirePasswordChanged(
   _res: Response,
   next: NextFunction,
 ): void {
-  const { user } = req as AuthenticatedRequest;
+  const authReq = req as AuthenticatedRequest;
+  if (authReq.demoSession === true) {
+    next();
+    return;
+  }
+  const { user } = authReq;
   if (user.mustChangePassword) {
     next(
       new AppError(

@@ -1,18 +1,28 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { Types } from 'mongoose';
 import { ulid } from 'ulid';
 import { env } from '../config/env.js';
 import type { BuildingDocument } from '../models/building.model.js';
 import { EngineeringDocumentModel } from '../models/engineering-document.model.js';
+import { FloorModel } from '../models/floor.model.js';
 import { FloorPlanModel } from '../models/floor-plan.model.js';
+import {
+  HandoverApprovalSnapshotModel,
+  type SnapshotPointRosterEntry,
+} from '../models/handover-approval-snapshot.model.js';
 import { HandoverPlanModel } from '../models/handover-plan.model.js';
 import { HandoverPointModel } from '../models/handover-point.model.js';
+import { InspectionRecordModel } from '../models/inspection-record.model.js';
 import { ObstacleModel } from '../models/obstacle.model.js';
+import { ReadinessItemModel } from '../models/readiness-item.model.js';
 import type { SpaceDocument } from '../models/space.model.js';
 import { StoredFileModel } from '../models/stored-file.model.js';
 import type { SystemCategoryDocument } from '../models/system-category.model.js';
+import { UserModel } from '../models/user.model.js';
 import type { VendorDocument } from '../models/vendor.model.js';
+import { notify } from '../services/notification.service.js';
 import type { SeedCounts } from './seed-upsert.js';
 
 // Representative handover seed (T032): plans + points for the two buildings
@@ -38,6 +48,30 @@ interface PointSeedSpec {
   titleAr: string;
   descriptionAr: string;
   status: 'passed' | 'blocked' | 'pending';
+  inspectedDaysAgo?: number;
+}
+
+// Showcase timestamps are relative to the seed run so the demo always looks
+// freshly worked-on: a few inspections land earlier TODAY (the daily report
+// for the run date is populated), the rest spread over the previous days.
+function startOfTodayUtc(): Date {
+  const now = new Date();
+  now.setUTCHours(0, 0, 0, 0);
+  return now;
+}
+
+function todayAtUtc(hour: number, minute: number): Date {
+  const start = startOfTodayUtc().getTime();
+  const planned = start + (hour * 60 + minute) * 60_000;
+  const latest = Date.now() - 60_000;
+  return new Date(Math.max(Math.min(planned, latest), start + 60_000));
+}
+
+function daysAgoUtc(days: number, hour = 10, minute = 0): Date {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() - days);
+  date.setUTCHours(hour, minute, 0, 0);
+  return date;
 }
 
 async function upsertPlan(
@@ -96,7 +130,12 @@ async function upsertPoint(
     responsibleVendorId: context.vendorsByCode.get('TELETECH')?._id ?? null,
     status: spec.status,
     revision: 1,
-    lastInspectedAt: spec.status === 'pending' ? null : new Date(),
+    lastInspectedAt:
+      spec.status === 'pending'
+        ? null
+        : spec.inspectedDaysAgo != null
+          ? daysAgoUtc(spec.inspectedDaysAgo, 10, 30)
+          : new Date(),
     lastInspectedById: spec.status === 'pending' ? null : context.inspectorUserId,
     seededFromSource: true,
   });
@@ -111,7 +150,13 @@ async function upsertObstacle(
     categoryAr: string;
     descriptionAr: string;
     severity: 'high' | 'medium';
+    // Deadline offset from the REPORT date (not from now), so an obstacle
+    // reported 12 days ago with deadlineDays 9 is already overdue.
     deadlineDays: number;
+    status?: 'open' | 'in_progress' | 'awaiting_retest' | 'closed';
+    reportedDaysAgo?: number;
+    closedDaysAgo?: number;
+    resolutionNotes?: string;
   },
   counts: SeedCounts,
 ): Promise<void> {
@@ -121,7 +166,9 @@ async function upsertObstacle(
   const point = await HandoverPointModel.findOne({ code: spec.pointCode });
   const vendor = context.vendorsByCode.get('TELETECH');
   if (point == null || vendor == null) return;
-  const now = new Date();
+  const reportedAt =
+    spec.reportedDaysAgo != null ? daysAgoUtc(spec.reportedDaysAgo, 9, 15) : new Date();
+  const status = spec.status ?? 'open';
   await ObstacleModel.create({
     code: spec.code,
     handoverPointId: point._id,
@@ -132,15 +179,215 @@ async function upsertObstacle(
     categoryAr: spec.categoryAr,
     descriptionAr: spec.descriptionAr,
     severity: spec.severity,
-    status: 'open',
+    status,
     responsibleVendorId: vendor._id,
     reportedById: context.inspectorUserId ?? context.adminUserId,
-    reportedAt: now,
-    targetDeadline: new Date(now.getTime() + spec.deadlineDays * DAY_MS),
+    reportedAt,
+    targetDeadline: new Date(reportedAt.getTime() + spec.deadlineDays * DAY_MS),
     evidenceFileIds: [],
     resolutionFileIds: [],
+    resolutionNotes: spec.resolutionNotes,
+    retestedById:
+      status === 'closed' ? (context.inspectorUserId ?? null) : null,
+    closedAt: status === 'closed' ? daysAgoUtc(spec.closedDaysAgo ?? 1, 12, 0) : null,
   });
   counts.created += 1;
+}
+
+interface InspectionSeedSpec {
+  pointCode: string;
+  result: 'passed' | 'blocked';
+  capturedAt: Date;
+  syncDelayMinutes: number;
+  capturedOffline?: boolean;
+  notes: string;
+}
+
+async function upsertInspection(
+  context: HandoverSeedContext,
+  spec: InspectionSeedSpec,
+  counts: SeedCounts,
+): Promise<void> {
+  if (context.inspectorUserId == null) return;
+  const clientOperationId = `seed-demo-insp-${spec.pointCode}`;
+  const existing = await InspectionRecordModel.findOne({ clientOperationId });
+  if (existing != null) return;
+  const point = await HandoverPointModel.findOne({ code: spec.pointCode });
+  if (point == null) return;
+  await InspectionRecordModel.create({
+    clientOperationId,
+    handoverPointId: point._id,
+    targetObstacleId: null,
+    baseRevision: point.revision,
+    inspectorId: context.inspectorUserId,
+    inspectionType: 'initial_or_followup',
+    result: spec.result,
+    notes: spec.notes,
+    photoFileIds: [],
+    capturedOffline: spec.capturedOffline ?? false,
+    capturedAt: spec.capturedAt,
+    syncedAt: new Date(spec.capturedAt.getTime() + spec.syncDelayMinutes * 60_000),
+    syncOutcome: 'applied',
+  });
+  counts.created += 1;
+}
+
+// Final approval for the small Building E CCTV demo plan: freezes the same
+// snapshot shape the approve endpoint produces (routes/handover-plans) so
+// the Final Handover Certificate renders real frozen content in the demo.
+async function approveDemoPlan(
+  context: HandoverSeedContext,
+  buildingCode: string,
+  systemCode: string,
+  counts: SeedCounts,
+): Promise<void> {
+  const building = context.buildingsByCode.get(buildingCode);
+  const system = context.systemsByCode.get(systemCode);
+  if (building == null || system == null || context.adminUserId == null) return;
+  const plan = await HandoverPlanModel.findOne({
+    buildingId: building._id,
+    systemId: system._id,
+  });
+  if (plan == null || plan.approvalStatus === 'approved') return;
+  if (plan.userModifiedAt != null) {
+    counts.skippedUserModified += 1;
+    return;
+  }
+  const existingSnapshot = await HandoverApprovalSnapshotModel.findOne({
+    handoverPlanId: plan._id,
+  });
+  if (existingSnapshot != null) return;
+  const points = await HandoverPointModel.find({
+    buildingId: building._id,
+    systemId: system._id,
+    isArchived: false,
+  }).sort({ code: 1 });
+  if (points.length === 0 || !points.every((point) => point.status === 'passed')) return;
+
+  const [admin, inspector, floors] = await Promise.all([
+    UserModel.findById(context.adminUserId).select('fullNameAr').lean(),
+    context.inspectorUserId != null
+      ? UserModel.findById(context.inspectorUserId).select('fullNameAr').lean()
+      : null,
+    FloorModel.find({ buildingId: building._id }).lean(),
+  ]);
+  if (admin == null) return;
+  const floorLabelById = new Map(floors.map((floor) => [floor._id.toString(), floor.labelAr]));
+  const spaceCodeById = new Map(
+    (context.spacesByBuildingCode.get(buildingCode) ?? []).map((space) => [
+      space._id.toString(),
+      space.code,
+    ]),
+  );
+  const roster: SnapshotPointRosterEntry[] = points.map((point) => ({
+    handoverPointId: point._id,
+    code: point.code,
+    titleAr: point.titleAr,
+    floorLabelAr: point.floorId ? floorLabelById.get(point.floorId.toString()) : undefined,
+    spaceCode: point.spaceId ? spaceCodeById.get(point.spaceId.toString()) : undefined,
+    status: point.status,
+    revision: point.revision,
+    lastInspectedAt: point.lastInspectedAt ?? undefined,
+    lastInspectedByNameAr: inspector?.fullNameAr,
+  }));
+  const approvedAt = daysAgoUtc(2, 11, 0);
+  const snapshot = await HandoverApprovalSnapshotModel.create({
+    handoverPlanId: plan._id,
+    buildingId: building._id,
+    buildingCode: building.code,
+    buildingNameAr: building.nameAr,
+    systemId: system._id,
+    systemCode: system.code,
+    systemNameAr: system.nameAr,
+    approvedById: new Types.ObjectId(context.adminUserId),
+    approvedByNameAr: admin.fullNameAr,
+    approvedAt,
+    summaryMetrics: {
+      plannedPointCount: plan.plannedPointCount,
+      totalPoints: points.length,
+      passedPoints: points.length,
+      blockedPoints: 0,
+      notTestablePoints: 0,
+      closedObstacles: 0,
+      openExceptionObstacles: 0,
+    },
+    pointRosterSnapshot: roster,
+    obstacleLogSnapshot: [],
+  });
+  plan.approvalStatus = 'approved';
+  plan.approvedById = new Types.ObjectId(context.adminUserId);
+  plan.approvedAt = approvedAt;
+  plan.approvalSnapshotId = snapshot._id;
+  await plan.save();
+  counts.created += 1;
+}
+
+// Two remediation actions on REAL canonical gap items (never a status
+// change): one owned by a vendor, one by an internal user, so the readiness
+// remediation tracker is alive in the showcase.
+async function seedDemoReadinessRemediation(
+  context: HandoverSeedContext,
+  counts: SeedCounts,
+): Promise<void> {
+  const picks: {
+    codes: string[];
+    apply: (itemCode: string) => {
+      description: string;
+      ownerType: 'user' | 'vendor';
+      ownerUserId?: Types.ObjectId;
+      ownerVendorId?: Types.ObjectId;
+      targetDate: Date;
+      status: 'open' | 'in_progress';
+    };
+  }[] = [
+    {
+      // N-09 (response: no) — remote-campus LAN/Wi-Fi below main-campus
+      // standards; Orange is the directory's Wi-Fi vendor.
+      codes: ['N-09', 'N-12'],
+      apply: () => ({
+        description:
+          'استكمال توحيد معايير الشبكة اللاسلكية والكابلات بالمواقع الخارجية مع معايير الحرم الرئيسي (Wi-Fi 6) واعتماد قياسات التغطية',
+        ownerType: 'vendor',
+        ownerVendorId: context.vendorsByCode.get('ORANGE')?._id,
+        targetDate: daysAgoUtc(-45, 9, 0),
+        status: 'in_progress',
+      }),
+    },
+    {
+      // CV-07 (response: no) — NOC/SOC display wall & operator workstations.
+      codes: ['CV-07', 'CB-06'],
+      apply: () => ({
+        description:
+          'تجهيز جدار العرض ومحطات المشغلين بغرفة العمليات المركزية (NOC/SOC) لعرض المراقبة بالكاميرات والإنذار وحالة الطاقة غير المنقطعة',
+        ownerType: 'user',
+        ownerUserId:
+          context.adminUserId != null ? new Types.ObjectId(context.adminUserId) : undefined,
+        targetDate: daysAgoUtc(-30, 9, 0),
+        status: 'open',
+      }),
+    },
+  ];
+  for (const pick of picks) {
+    let item = null;
+    for (const code of pick.codes) {
+      const candidate = await ReadinessItemModel.findOne({ code, isArchived: false });
+      if (candidate != null && (candidate.response === 'no' || candidate.response === 'partially')) {
+        item = candidate;
+        break;
+      }
+    }
+    if (item == null) continue;
+    if (item.userModifiedAt != null) {
+      counts.skippedUserModified += 1;
+      continue;
+    }
+    if (item.remediationAction?.description != null && item.remediationAction.description !== '') {
+      continue;
+    }
+    item.remediationAction = pick.apply(item.code);
+    await item.save();
+    counts.updated += 1;
+  }
 }
 
 async function ensureSeedStoredFile(spec: {
@@ -202,10 +449,14 @@ export async function seedHandoverDemo(
 ): Promise<void> {
   const gSpaces = (context.spacesByBuildingCode.get('G') ?? []).slice(0, 6);
   const eSpaces = (context.spacesByBuildingCode.get('E') ?? []).slice(0, 4);
+  const eCctvSpaces = (context.spacesByBuildingCode.get('E') ?? []).slice(4, 7);
 
   await upsertPlan(context, 'G', 'ACS', 6, counts);
   await upsertPlan(context, 'G', 'CCTV', 4, counts);
   await upsertPlan(context, 'E', 'ACS', 4, counts);
+  // Small all-passed plan, carried to final approval below so the demo has
+  // a real frozen certificate (kept separate from the 14-point story above).
+  await upsertPlan(context, 'E', 'CCTV', 3, counts);
 
   const gAcsStatuses: PointSeedSpec['status'][] = ['passed', 'passed', 'blocked', 'blocked', 'pending', 'pending'];
   for (const [index, space] of gSpaces.entries()) {
@@ -255,6 +506,22 @@ export async function seedHandoverDemo(
       counts,
     );
   }
+  for (const [index, space] of eCctvSpaces.entries()) {
+    await upsertPoint(
+      context,
+      {
+        code: `HP-E-CCTV-${String(index + 1).padStart(3, '0')}`,
+        buildingCode: 'E',
+        systemCode: 'CCTV',
+        space,
+        titleAr: `نقطة استلام كاميرات مراقبة — ${space.code}`,
+        descriptionAr: 'فحص جودة الصورة وزاوية التغطية والتسجيل على VMS',
+        status: 'passed',
+        inspectedDaysAgo: 3,
+      },
+      counts,
+    );
+  }
 
   // The documented Building G snag: every electronic door is installed but
   // not activated (research §4.3 row 7 / building survey G column L).
@@ -294,6 +561,132 @@ export async function seedHandoverDemo(
     },
     counts,
   );
+  // Lifecycle variety for the showcase: one obstacle already fixed, retested
+  // and closed (its point passed); one fixed by the vendor and awaiting the
+  // inspector's re-test; one in progress past its deadline (overdue).
+  await upsertObstacle(
+    context,
+    {
+      code: 'OBS-2026-0004',
+      pointCode: 'HP-G-ACS-001',
+      categoryAr: 'قارئ بطاقات تالف',
+      descriptionAr: 'قارئ البطاقات عند مدخل القاعة لا يقرأ البطاقات بصورة متقطعة',
+      severity: 'medium',
+      deadlineDays: 14,
+      status: 'closed',
+      reportedDaysAgo: 10,
+      closedDaysAgo: 6,
+      resolutionNotes: 'استُبدل قارئ البطاقات وأُعيدت برمجته على وحدة التحكم واختُبر بنجاح',
+    },
+    counts,
+  );
+  await upsertObstacle(
+    context,
+    {
+      code: 'OBS-2026-0005',
+      pointCode: 'HP-G-ACS-003',
+      categoryAr: 'برمجة وحدة التحكم',
+      descriptionAr: 'وحدة التحكم الرئيسية تحتاج تحديث البرنامج الثابت قبل ربط الأبواب — المقاول أكد اكتمال الإصلاح وبانتظار إعادة الفحص',
+      severity: 'medium',
+      deadlineDays: 10,
+      status: 'awaiting_retest',
+      reportedDaysAgo: 5,
+      resolutionNotes: 'أكد المقاول تحديث البرنامج الثابت وربط الأبواب بوحدة التحكم',
+    },
+    counts,
+  );
+  await upsertObstacle(
+    context,
+    {
+      code: 'OBS-2026-0006',
+      pointCode: 'HP-E-ACS-002',
+      categoryAr: 'تأخر توريد أقفال مغناطيسية',
+      descriptionAr: 'الأقفال المغناطيسية وقارئات البطاقات لم تُورّد بعد رغم تجاوز الموعد المستهدف — تأخير من جهة المقاول',
+      severity: 'high',
+      deadlineDays: 9,
+      status: 'in_progress',
+      reportedDaysAgo: 12,
+    },
+    counts,
+  );
+
+  // Inspection history behind the seeded point statuses: without these
+  // records the daily handover report is empty on every date. A few land
+  // earlier today so today's report is populated whenever the demo is run.
+  const inspectionSpecs: InspectionSeedSpec[] = [
+    { pointCode: 'HP-G-ACS-001', result: 'passed', capturedAt: todayAtUtc(8, 40), syncDelayMinutes: 6, notes: 'القارئ والقفل المغناطيسي وحساس الباب تعمل بصورة سليمة' },
+    { pointCode: 'HP-G-ACS-002', result: 'passed', capturedAt: todayAtUtc(9, 25), syncDelayMinutes: 4, notes: 'تم اختبار الدخول والخروج بالبطاقة وزر الخروج بنجاح' },
+    { pointCode: 'HP-G-CCTV-001', result: 'passed', capturedAt: daysAgoUtc(1, 11, 10), syncDelayMinutes: 9, notes: 'جودة الصورة والتسجيل على VMS مطابقة للمواصفات' },
+    { pointCode: 'HP-E-ACS-001', result: 'passed', capturedAt: todayAtUtc(10, 5), syncDelayMinutes: 5, notes: 'النقطة مطابقة — قارئ وقفل وحساس باب تعمل' },
+    { pointCode: 'HP-G-ACS-003', result: 'blocked', capturedAt: todayAtUtc(9, 50), syncDelayMinutes: 38, capturedOffline: true, notes: 'سُجّل معوق: الأبواب مركبة وغير مفعلة (OBS-2026-0001)' },
+    { pointCode: 'HP-G-ACS-004', result: 'blocked', capturedAt: daysAgoUtc(1, 12, 30), syncDelayMinutes: 12, notes: 'سُجّل معوق: قارئ البطاقات لا يستجيب (OBS-2026-0002)' },
+    { pointCode: 'HP-E-ACS-002', result: 'blocked', capturedAt: todayAtUtc(10, 40), syncDelayMinutes: 7, notes: 'سُجّل معوق: القفل ما زال يدوياً ولم تُركّب الأقفال المغناطيسية (OBS-2026-0003)' },
+    { pointCode: 'HP-E-CCTV-001', result: 'passed', capturedAt: daysAgoUtc(3, 9, 20), syncDelayMinutes: 6, notes: 'الكاميرا والتسجيل مطابقة' },
+    { pointCode: 'HP-E-CCTV-002', result: 'passed', capturedAt: daysAgoUtc(3, 10, 15), syncDelayMinutes: 6, notes: 'زاوية التغطية مطابقة للمخطط' },
+    { pointCode: 'HP-E-CCTV-003', result: 'passed', capturedAt: daysAgoUtc(3, 11, 5), syncDelayMinutes: 6, notes: 'الكاميرا والتسجيل مطابقة' },
+  ];
+  for (const spec of inspectionSpecs) {
+    await upsertInspection(context, spec, counts);
+  }
+  // The re-test that closed OBS-2026-0004 (its point is `passed` today
+  // because this re-test succeeded).
+  if (context.inspectorUserId != null) {
+    const retestOperationId = 'seed-demo-retest-OBS-2026-0004';
+    const existingRetest = await InspectionRecordModel.findOne({
+      clientOperationId: retestOperationId,
+    });
+    if (existingRetest == null) {
+      const closedObstacle = await ObstacleModel.findOne({ code: 'OBS-2026-0004' });
+      if (closedObstacle != null) {
+        const capturedAt = daysAgoUtc(6, 12, 15);
+        await InspectionRecordModel.create({
+          clientOperationId: retestOperationId,
+          handoverPointId: closedObstacle.handoverPointId,
+          targetObstacleId: closedObstacle._id,
+          baseRevision: 1,
+          inspectorId: context.inspectorUserId,
+          inspectionType: 'obstacle_retest',
+          result: 'passed',
+          notes: 'إعادة فحص بعد استبدال قارئ البطاقات — يعمل بصورة سليمة',
+          photoFileIds: [],
+          capturedOffline: false,
+          capturedAt,
+          syncedAt: new Date(capturedAt.getTime() + 8 * 60_000),
+          syncOutcome: 'applied',
+        });
+        counts.created += 1;
+      }
+    }
+  }
+
+  await approveDemoPlan(context, 'E', 'CCTV', counts);
+  await seedDemoReadinessRemediation(context, counts);
+
+  // Bell notifications the showcase would naturally have produced: the
+  // overdue obstacle for the admin, the awaiting-retest one for the
+  // assigned inspector (notify() dedupes by key, so re-runs stay clean).
+  if (context.adminUserId != null) {
+    const created = await notify({
+      recipientUserId: context.adminUserId,
+      kind: 'obstacle_overdue',
+      titleAr: 'معوق متجاوز للموعد المستهدف',
+      bodyAr: 'المعوق OBS-2026-0006 (تأخر توريد أقفال مغناطيسية — مبنى E) تجاوز موعده المستهدف وما زال قيد التنفيذ',
+      linkPath: '/obstacles',
+      dedupeKey: 'seed-demo:overdue:OBS-2026-0006',
+    });
+    if (created) counts.created += 1;
+  }
+  if (context.inspectorUserId != null) {
+    const created = await notify({
+      recipientUserId: context.inspectorUserId,
+      kind: 'awaiting_retest',
+      titleAr: 'معوق بانتظار إعادة الفحص',
+      bodyAr: 'المعوق OBS-2026-0005 (برمجة وحدة التحكم — مبنى G) أكد المقاول إصلاحه وبانتظار إعادة فحصك',
+      linkPath: '/obstacles',
+      dedupeKey: 'seed-demo:awaiting-retest:OBS-2026-0005',
+    });
+    if (created) counts.created += 1;
+  }
 
   if (context.adminUserId == null) return;
   const gBuilding = context.buildingsByCode.get('G');

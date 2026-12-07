@@ -43,6 +43,14 @@ export const changePasswordSchema = z.object({
 });
 export type ChangePasswordRequest = z.infer<typeof changePasswordSchema>;
 
+// Demo login (showcase only): the client sends just the role whose seeded
+// demo account should be signed in. The endpoint exists solely when the
+// server runs with ENABLE_DEMO_LOGIN=true (404 otherwise).
+export const demoLoginRequestSchema = z.object({
+  role: userRoleSchema,
+});
+export type DemoLoginRequest = z.infer<typeof demoLoginRequestSchema>;
+
 // Contractor directory entry (data-model.md §2.2) — reference data only,
 // contractors never log in.
 export const vendorSchema = z.object({

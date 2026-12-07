@@ -26,6 +26,7 @@ export default defineRailway(() => {
       UPLOAD_DIR: "/data/uploads",
       SCHEDULER_ENABLED: "true",
       SEED_DEMO_USERS: "false",
+      ENABLE_DEMO_LOGIN: "false",
       ALLOW_VERCEL_PREVIEWS: "false",
       VERCEL_PROJECT_SLUG: "mnu-low-current",
     },
