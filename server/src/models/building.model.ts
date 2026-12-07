@@ -27,8 +27,11 @@ const buildingSchema = new Schema<BuildingDocument>(
   {
     code: { type: String, required: true, unique: true },
     nameAr: { type: String, required: true },
-    nameEn: { type: String, required: true, default: '' },
-    facultyAr: { type: String, required: true, default: '' },
+    // Optional in the API contract (createBuildingSchema defaults them to
+    // ''), so they carry defaults here rather than `required` — Mongoose
+    // treats '' as missing for required strings.
+    nameEn: { type: String, default: '' },
+    facultyAr: { type: String, default: '' },
     isOutdoorZone: { type: Boolean, default: false },
     fiberConnectivity: {
       type: String,

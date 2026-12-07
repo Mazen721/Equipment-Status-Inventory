@@ -1,4 +1,4 @@
-import { Schema } from 'mongoose';
+import { Schema, type Types } from 'mongoose';
 
 // data-model.md §1.4 — the two cross-cutting field groups every seeded or
 // archivable collection must carry identically. They are spread into each
@@ -19,7 +19,7 @@ export const seedProvenanceSchemaFields = {
 export interface SoftArchiveFields {
   isArchived: boolean;
   archivedAt: Date | null;
-  archivedById: Schema.Types.ObjectId | null;
+  archivedById: Types.ObjectId | null;
 }
 
 export const softArchiveSchemaFields = {

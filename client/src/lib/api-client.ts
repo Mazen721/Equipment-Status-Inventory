@@ -84,6 +84,25 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** Authenticated binary download (e.g. Excel exports) as a Blob. */
+export async function apiDownload(path: string): Promise<Blob> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${getStoredToken() ?? ''}` },
+  });
+  if (!response.ok) throw await parseError(response);
+  return response.blob();
+}
+
+/** Saves a downloaded Blob under a file name via a transient anchor. */
+export function saveDownloadedFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function apiPostForm<T>(path: string, formData: FormData): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     method: 'POST',

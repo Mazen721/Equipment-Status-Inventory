@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { apiNotFoundHandler, errorHandler } from './middleware/error-handler.js';
 import { auditRouter } from './routes/audit.routes.js';
+import { buildingsRouter } from './routes/buildings.routes.js';
+import { spacesRouter } from './routes/spaces.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { filesRouter } from './routes/files.routes.js';
@@ -56,6 +58,8 @@ export function createApp(): Express {
   app.use('/api/auth', authRouter);
   app.use('/api/users', usersRouter);
   app.use('/api/vendors', vendorsRouter);
+  app.use('/api/buildings', buildingsRouter);
+  app.use('/api/spaces', spacesRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/audit', auditRouter);
   app.use('/api/notifications', notificationsRouter);

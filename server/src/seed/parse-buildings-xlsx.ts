@@ -64,7 +64,9 @@ export const SEEDED_BUILDINGS: readonly ParsedBuildingSeed[] = [
   { code: 'OUTDOOR', nameAr: 'المحيط الخارجي للحرم الجامعي', nameEn: 'Campus Outdoor Perimeter', facultyAr: 'الحرم الجامعي', isOutdoorZone: true, fiberConnectivity: 'not_connected', mdfCount: 0, sortOrder: 8 },
 ];
 
-const CANONICAL_FLOOR_LABELS: Record<FloorLevel, string> = {
+// Exported for the user-import service (T043), which must normalize floors,
+// space types, and attribute cells exactly the way the seed does.
+export const CANONICAL_FLOOR_LABELS: Record<FloorLevel, string> = {
   basement: 'البدروم',
   ground: 'الدور الأرضي',
   first: 'الأول علوي',
@@ -74,7 +76,7 @@ const CANONICAL_FLOOR_LABELS: Record<FloorLevel, string> = {
   roof: 'السطح',
 };
 
-function floorLevelFromText(rawFloorText: string): FloorLevel | null {
+export function floorLevelFromText(rawFloorText: string): FloorLevel | null {
   const text = normalizeArabicText(rawFloorText);
   if (text === '') return null;
   if (text.includes('بدروم')) return 'basement';
@@ -87,7 +89,7 @@ function floorLevelFromText(rawFloorText: string): FloorLevel | null {
   return null;
 }
 
-function mapSpaceType(typeText: string, nameText: string, code: string): SpaceType {
+export function mapSpaceType(typeText: string, nameText: string, code: string): SpaceType {
   const combined = normalizeArabicText(`${typeText} ${nameText}`);
   if (code === 'C207' || combined.includes('مكتبة')) return 'library';
   if (combined.includes('صيدلي')) return 'virtual_pharmacy';
@@ -149,7 +151,7 @@ function realignShiftedAttributeValues(rawValues: string[]): string[] {
   ];
 }
 
-function buildAttributes(
+export function buildAttributes(
   rawByKey: Record<RoomAttributeKey, string>,
   spaceType: SpaceType,
 ): Record<RoomAttributeKey, RoomAttributeValue & { rawText?: string }> {

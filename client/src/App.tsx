@@ -6,7 +6,9 @@ import type { ShellNavItem } from './components/shell/DesktopHeader.js';
 import type { DockItem } from './components/shell/MobileDock.js';
 import { AuthProvider, useAuth } from './lib/auth-context.js';
 import { userInitials } from './lib/user-initials.js';
+import BuildingsAndSpacesPage from './pages/BuildingsAndSpacesPage.js';
 import DashboardPage from './pages/DashboardPage.js';
+import SpaceDetailPage from './pages/SpaceDetailPage.js';
 import LoginPage from './pages/LoginPage.js';
 import VendorsAndUsersPage from './pages/VendorsAndUsersPage.js';
 
@@ -117,17 +119,24 @@ function ShellLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const activeItem = NAV_ITEMS.find((item) => item.key === location.pathname);
+  const spaceDetailId = location.pathname.startsWith('/buildings/spaces/')
+    ? decodeURIComponent(location.pathname.split('/')[3] ?? '')
+    : null;
   if (user == null) return null;
   const handleLogout = () => void logout().then(() => navigate('/login'));
   return (
     <AppShell
       navItems={NAV_ITEMS}
-      activeNavKey={location.pathname}
+      activeNavKey={spaceDetailId != null ? '/buildings' : location.pathname}
       onNavigate={(key) => navigate(key)}
       dockItems={DOCK_ITEMS}
       activeDockKey={location.pathname}
       onDockNavigate={(key) => navigate(key)}
-      screenTitleAr={activeItem?.labelAr ?? EXTRA_TITLES[location.pathname] ?? 'الرئيسية'}
+      screenTitleAr={
+        spaceDetailId != null
+          ? 'ملف الفراغ'
+          : (activeItem?.labelAr ?? EXTRA_TITLES[location.pathname] ?? 'الرئيسية')
+      }
       userName={user.fullNameAr}
       userInitials={userInitials(user.fullNameAr)}
       unreadCount={unreadCount}
@@ -136,6 +145,10 @@ function ShellLayout() {
     >
       {location.pathname === '/' ? (
         <DashboardPage />
+      ) : spaceDetailId != null ? (
+        <SpaceDetailPage spaceId={spaceDetailId} />
+      ) : location.pathname === '/buildings' ? (
+        <BuildingsAndSpacesPage />
       ) : location.pathname === '/vendors' ? (
         <VendorsAndUsersPage />
       ) : location.pathname === '/more' ? (

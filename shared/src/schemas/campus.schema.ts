@@ -4,7 +4,11 @@ import {
   ROOM_ATTRIBUTE_KEYS,
   ROOM_ATTRIBUTE_STATES,
   SPACE_TYPES,
+  type FloorLevel,
+  type InspectionStatus,
+  type RoomAttributeKey,
 } from '../enums.js';
+import type { AuditEntry } from './reports.schema.js';
 
 const objectId = z.string().min(1);
 
@@ -156,6 +160,185 @@ export const floorPlanSchema = z.object({
   ...provenanceFields,
 });
 export type FloorPlan = z.infer<typeof floorPlanSchema>;
+
+// ---------------------------------------------------------------------------
+// Spatial hierarchy writes & read models (contracts/rest-api.md §2, Phase 4).
+// ---------------------------------------------------------------------------
+
+export const createBuildingSchema = z.object({
+  code: z.string().trim().min(1),
+  nameAr: z.string().trim().min(1),
+  nameEn: z.string().trim().default(''),
+  facultyAr: z.string().trim().default(''),
+  isOutdoorZone: z.boolean().default(false),
+  fiberConnectivity: z
+    .enum(['dual_path', 'single_path', 'not_connected'])
+    .default('not_connected'),
+  mdfCount: z.number().int().min(0).default(0),
+  sortOrder: z.number().int().default(0),
+  // Floors created together with the building; when omitted the server
+  // creates the full canonical level set (البدروم .. السطح).
+  floorLevels: z.array(z.enum(FLOOR_LEVELS)).optional(),
+});
+export type CreateBuildingRequest = z.infer<typeof createBuildingSchema>;
+
+export const updateBuildingSchema = z
+  .object({
+    nameAr: z.string().trim().min(1),
+    nameEn: z.string().trim(),
+    facultyAr: z.string().trim(),
+    isOutdoorZone: z.boolean(),
+    fiberConnectivity: z.enum(['dual_path', 'single_path', 'not_connected']),
+    mdfCount: z.number().int().min(0),
+    sortOrder: z.number().int(),
+  })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateBuildingRequest = z.infer<typeof updateBuildingSchema>;
+
+export const archiveToggleSchema = z.object({ isArchived: z.boolean() });
+export type ArchiveToggleRequest = z.infer<typeof archiveToggleSchema>;
+
+export const createFloorSchema = z.object({
+  level: z.enum(FLOOR_LEVELS),
+  labelAr: z.string().trim().min(1).optional(),
+  hasIdf: z.boolean().default(false),
+});
+export type CreateFloorRequest = z.infer<typeof createFloorSchema>;
+
+// Per-attribute rollup shared by the building list and the spaces rollups:
+// `roomsLackingWifi` counts ONLY `not_installed` cells — `unknown` survey
+// blanks are never negative gaps (FR-008, research §4.3 rule 1).
+export interface BuildingReadinessRollup {
+  totalSpaces: number;
+  smartClassroomsCount: number;
+  roomsWithInactiveElectronicDoors: number;
+  roomsLackingWifi: number;
+  labPcTotal: number;
+  officePcTotal: number;
+  zeroThinClientTotal: number;
+}
+
+export interface BuildingHandoverProgress {
+  totalPoints: number;
+  passedPoints: number;
+  completionPercentage: number | null;
+}
+
+export type BuildingListItem = Building & {
+  floorCount: number;
+  readiness: BuildingReadinessRollup;
+  handoverProgress: BuildingHandoverProgress;
+};
+
+const spaceAttributesPatchSchema = z.partialRecord(
+  z.enum(ROOM_ATTRIBUTE_KEYS),
+  roomAttributeValueSchema,
+);
+
+export const createSpaceSchema = z.object({
+  buildingId: objectId,
+  floorId: objectId,
+  code: z.string().trim().min(1),
+  rawCode: z.string().trim().optional(),
+  nameAr: z.string().trim().min(1),
+  spaceType: z.enum(SPACE_TYPES),
+  studentCapacity: z.number().int().min(0).nullable().optional(),
+  areaSqm: z.number().min(0).nullable().optional(),
+  attributes: spaceAttributesPatchSchema.optional(),
+  peripheralsSummary: peripheralsSummarySchema.optional(),
+  mapPosition: mapPositionSchema.optional(),
+});
+export type CreateSpaceRequest = z.infer<typeof createSpaceSchema>;
+
+export const updateSpaceSchema = z
+  .object({
+    nameAr: z.string().trim().min(1),
+    spaceType: z.enum(SPACE_TYPES),
+    studentCapacity: z.number().int().min(0).nullable(),
+    areaSqm: z.number().min(0).nullable(),
+    floorId: objectId,
+    attributes: spaceAttributesPatchSchema,
+    peripheralsSummary: peripheralsSummarySchema,
+    mapPosition: mapPositionSchema,
+  })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateSpaceRequest = z.infer<typeof updateSpaceSchema>;
+
+export type SpaceListItem = Space & {
+  buildingCode: string;
+  floorLabelAr: string;
+};
+
+export interface SpaceLinkedHandoverPoint {
+  id: string;
+  code: string;
+  titleAr: string;
+  status: InspectionStatus;
+  systemId: string;
+}
+
+export type SpaceDetail = SpaceListItem & {
+  buildingNameAr: string;
+  floorLevel: FloorLevel;
+  linkedHandoverPoints: SpaceLinkedHandoverPoint[];
+  auditTimeline: AuditEntry[];
+};
+
+// GET /api/spaces/rollups read model: per-building rows plus campus totals.
+// `wifiUnknownCount` is reported for transparency but is NOT a gap — only
+// `wifiMissingCount` (explicit `not_installed`) counts against readiness.
+export interface SpaceAttributeGap {
+  attributeKey: RoomAttributeKey;
+  missingCount: number;
+  inactiveCount: number;
+}
+
+export interface SpaceRollupTotals {
+  totalSpaces: number;
+  smartClassroomsCount: number;
+  interactiveScreensTotal: number;
+  labPcTotal: number;
+  officePcTotal: number;
+  zeroThinClientTotal: number;
+  subRackCount: number;
+  inactiveElectronicDoorsCount: number;
+  wifiMissingCount: number;
+  wifiUnknownCount: number;
+  attributeGaps: SpaceAttributeGap[];
+}
+
+export type BuildingSpaceRollup = SpaceRollupTotals & {
+  buildingId: string;
+  buildingCode: string;
+  buildingNameAr: string;
+};
+
+export interface SpacesRollupsResponse {
+  buildings: BuildingSpaceRollup[];
+  campus: SpaceRollupTotals;
+}
+
+// POST /api/spaces/import-excel result (contract §2): shifted or malformed
+// rows are skipped loudly with Arabic row-number errors — never realigned
+// silently (the A218 realignment is a seed-only canonical override).
+export interface SpaceImportRowError {
+  rowNumber: number;
+  code: string | null;
+  messageAr: string;
+}
+
+export interface SpaceImportResult {
+  upsertedCount: number;
+  skippedUserModifiedCount: number;
+  warnings: string[];
+  rowErrors: SpaceImportRowError[];
+}
 
 export const engineeringDocumentSchema = z.object({
   id: objectId.optional(),
