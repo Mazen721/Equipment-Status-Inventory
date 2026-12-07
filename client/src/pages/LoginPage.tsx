@@ -84,7 +84,12 @@ export default function LoginPage() {
     >
       <div className="card" style={{ width: '100%', maxWidth: '420px', padding: '28px 24px' }}>
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
-          <BrandLockup variant="desktop" />
+          <div className="shell-desktop-only">
+            <BrandLockup variant="desktop" />
+          </div>
+          <div className="shell-mobile-only">
+            <BrandLockup variant="mobile" />
+          </div>
         </div>
         <h1 className="type-h1" style={{ textAlign: 'center', color: 'var(--color-text-primary)', margin: '0 0 6px' }}>
           منصة أنظمة التيار الخفيف

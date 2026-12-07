@@ -255,25 +255,25 @@ export default function ObstaclesPage() {
         ))}
       </div>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        <select aria-label="تصفية بالشدة" style={{ ...inputStyle, width: 'auto' }} value={filters.severity} onChange={(e) => setFilters({ ...filters, severity: e.target.value })}>
+        <select aria-label="تصفية بالشدة" style={{ ...inputStyle, width: 'auto', maxWidth: '100%' }} value={filters.severity} onChange={(e) => setFilters({ ...filters, severity: e.target.value })}>
           <option value="">كل درجات الشدة</option>
           {(Object.keys(OBSTACLE_SEVERITY_BADGES) as ObstacleSeverity[]).map((severity) => (
             <option key={severity} value={severity}>{OBSTACLE_SEVERITY_BADGES[severity].labelAr}</option>
           ))}
         </select>
-        <select aria-label="تصفية بالمبنى" style={{ ...inputStyle, width: 'auto' }} value={filters.buildingId} onChange={(e) => setFilters({ ...filters, buildingId: e.target.value })}>
+        <select aria-label="تصفية بالمبنى" style={{ ...inputStyle, width: 'auto', maxWidth: '100%' }} value={filters.buildingId} onChange={(e) => setFilters({ ...filters, buildingId: e.target.value })}>
           <option value="">كل المباني</option>
           {buildings.map((b) => (
             <option key={b.id} value={b.id}>{b.nameAr}</option>
           ))}
         </select>
-        <select aria-label="تصفية بالنظام" style={{ ...inputStyle, width: 'auto' }} value={filters.systemId} onChange={(e) => setFilters({ ...filters, systemId: e.target.value })}>
+        <select aria-label="تصفية بالنظام" style={{ ...inputStyle, width: 'auto', maxWidth: '100%' }} value={filters.systemId} onChange={(e) => setFilters({ ...filters, systemId: e.target.value })}>
           <option value="">كل الأنظمة</option>
           {systems.map((s) => (
             <option key={s.id} value={s.id}>{s.nameAr}</option>
           ))}
         </select>
-        <select aria-label="تصفية بالمقاول" style={{ ...inputStyle, width: 'auto' }} value={filters.vendorId} onChange={(e) => setFilters({ ...filters, vendorId: e.target.value })}>
+        <select aria-label="تصفية بالمقاول" style={{ ...inputStyle, width: 'auto', maxWidth: '100%' }} value={filters.vendorId} onChange={(e) => setFilters({ ...filters, vendorId: e.target.value })}>
           <option value="">كل المقاولين</option>
           {vendors.map((v) => (
             <option key={v.id} value={v.id}>{v.name}</option>

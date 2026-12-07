@@ -104,12 +104,14 @@ textarea {
   font-family: inherit;
 }
 
-/* Prevent iOS auto-zoom on focus (DESIGN.md §5). */
+/* Prevent iOS auto-zoom on focus (DESIGN.md §5). !important is required:
+   per-page inline styles set 15px on form controls, and this platform rule
+   must win on mobile or iOS Safari zooms the page on every focus. */
 @media (max-width: 1023px) {
   input,
   select,
   textarea {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 
