@@ -12,6 +12,7 @@ import DigitalReadinessPage from './pages/DigitalReadinessPage.js';
 import HandoverAndInspectionsPage from './pages/HandoverAndInspectionsPage.js';
 import MapsAndDocumentsPage from './pages/MapsAndDocumentsPage.js';
 import ObstaclesPage from './pages/ObstaclesPage.js';
+import ReportsCenterPage from './pages/ReportsCenterPage.js';
 import SpaceDetailPage from './pages/SpaceDetailPage.js';
 import SystemsAndEquipmentPage from './pages/SystemsAndEquipmentPage.js';
 import LoginPage from './pages/LoginPage.js';
@@ -160,6 +161,8 @@ function ShellLayout() {
         <HandoverAndInspectionsPage />
       ) : location.pathname === '/obstacles' ? (
         <ObstaclesPage />
+      ) : location.pathname === '/reports' ? (
+        <ReportsCenterPage />
       ) : location.pathname === '/maps' ? (
         <MapsAndDocumentsPage />
       ) : location.pathname === '/systems' ? (

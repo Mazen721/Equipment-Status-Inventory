@@ -36,7 +36,7 @@ import { recordAuditEntry, runAudited, type AuditActor } from '../services/audit
 import {
   buildSpacesSurveyWorkbookBuffer,
   importSpacesSurveyWorkbook,
-  type SpaceSurveyExportRow,
+  loadSpaceSurveyExportRows,
 } from '../services/excel-spaces.service.js';
 import { loadSpacesRollups } from '../services/spaces-rollup.service.js';
 
@@ -147,25 +147,7 @@ spacesRouter.get(
     try {
       const authReq = req as AuthenticatedRequest;
       const query = exportQuerySchema.parse(req.query);
-      const filter: Record<string, unknown> = { isArchived: false };
-      if (query.buildingId != null) filter.buildingId = query.buildingId;
-      const [spaces, buildings, floors] = await Promise.all([
-        SpaceModel.find(filter).sort({ code: 1 }),
-        BuildingModel.find(),
-        FloorModel.find(),
-      ]);
-      const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
-      const floorLabelById = new Map(floors.map((f) => [f._id.toString(), f.labelAr]));
-      const rows: SpaceSurveyExportRow[] = spaces.map((space) => ({
-        buildingCode: buildingById.get(space.buildingId.toString())?.code ?? '',
-        floorLabelAr: floorLabelById.get(space.floorId.toString()) ?? '',
-        code: space.code,
-        nameAr: space.nameAr,
-        spaceType: space.spaceType,
-        studentCapacity: space.studentCapacity,
-        areaSqm: space.areaSqm,
-        attributes: space.attributes,
-      }));
+      const rows = await loadSpaceSurveyExportRows(query.buildingId);
       const buffer = await buildSpacesSurveyWorkbookBuffer(rows);
       // Report exports are auditable events (contract §2 alias rule).
       await recordAuditEntry({

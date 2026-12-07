@@ -31,7 +31,7 @@ import { loadEquipmentSummary } from '../services/equipment-summary.service.js';
 import {
   buildMohesrEquipmentWorkbookBuffer,
   importEquipmentWorkbook,
-  type MohesrEquipmentExportData,
+  loadMohesrEquipmentExportData,
 } from '../services/excel-equipment.service.js';
 import { actorOf } from './systems.routes.js';
 
@@ -178,50 +178,7 @@ equipmentRouter.get(
   async (req, res, next) => {
     try {
       const authReq = req as AuthenticatedRequest;
-      const [items, dcItems, buildings, vendors, summary] = await Promise.all([
-        EquipmentItemModel.find({ isArchived: false }).sort({ itemCode: 1 }),
-        DcReadinessItemModel.find(),
-        BuildingModel.find(),
-        VendorModel.find(),
-        loadEquipmentSummary('items'),
-      ]);
-      const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
-      const vendorNameById = new Map(vendors.map((v) => [v._id.toString(), v.name]));
-      const exportData: MohesrEquipmentExportData = {
-        universityProfile: summary.universityProfile,
-        dcRows: dcItems.map((item) => ({
-          nameEn: item.nameEn,
-          nameAr: item.nameAr,
-          description: item.description,
-          status: item.status,
-          vendorName:
-            item.responsibleVendorId != null
-              ? (vendorNameById.get(item.responsibleVendorId.toString()) ?? '')
-              : '',
-          expectedDate: item.expectedDate,
-          notes: item.notes,
-        })),
-        equipmentRows: items.map((item) => {
-          const building = buildingById.get(item.buildingId.toString());
-          return {
-            itemCode: item.itemCode,
-            buildingLabel:
-              building == null ? '' : building.code === 'DC' ? 'Data Center' : building.nameAr,
-            description: item.description,
-            proposedDeliveryDate: item.proposedDeliveryDate,
-            quantity: item.quantity,
-            status: item.status,
-            vendorName:
-              item.responsibleVendorId != null
-                ? (vendorNameById.get(item.responsibleVendorId.toString()) ?? '')
-                : '',
-            currentExpectedDate: item.currentExpectedDate,
-            warrantyOrLicenseExpiry: item.warrantyOrLicenseExpiry,
-            notes: item.notes,
-          };
-        }),
-        summary,
-      };
+      const exportData = await loadMohesrEquipmentExportData();
       const buffer = await buildMohesrEquipmentWorkbookBuffer(exportData);
       // Report exports are auditable events (contract §3 alias rule).
       await recordAuditEntry({
@@ -230,7 +187,7 @@ equipmentRouter.get(
         entityId: 'campus',
         actionAr: 'تصدير جرد الأجهزة والمعدات (MOHESR) إلى Excel',
         tone: 'standard',
-        newState: { reportType: 'mohesr-equipment', exportedItems: items.length },
+        newState: { reportType: 'mohesr-equipment', exportedItems: exportData.equipmentRows.length },
       });
       res.setHeader(
         'Content-Type',

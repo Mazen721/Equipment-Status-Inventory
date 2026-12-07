@@ -21,6 +21,7 @@ import { inspectionsRouter } from './routes/inspections.routes.js';
 import { notificationsRouter } from './routes/notifications.routes.js';
 import { obstaclesRouter } from './routes/obstacles.routes.js';
 import { readinessRouter } from './routes/readiness.routes.js';
+import { reportsRouter } from './routes/reports.routes.js';
 import { systemsRouter } from './routes/systems.routes.js';
 import { usersRouter } from './routes/users.routes.js';
 import { vendorsRouter } from './routes/vendors.routes.js';
@@ -81,6 +82,7 @@ export function createApp(): Express {
   app.use('/api/readiness', readinessRouter);
   app.use('/api/documents', documentsRouter);
   app.use('/api/dashboard', dashboardRouter);
+  app.use('/api/reports', reportsRouter);
   app.use('/api/audit', auditRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/files', filesRouter);

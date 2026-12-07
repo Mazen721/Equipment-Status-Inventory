@@ -32,10 +32,21 @@ function startOfTodayUtc(): Date {
 // Real-time Category × Status Summary (FR-014): the matrix aggregates ONLY
 // the 5 stored operational statuses over non-archived items; expired
 // licences are a separate overlay number, never a sixth status column.
-export async function loadEquipmentSummary(mode: EquipmentSummaryMode): Promise<EquipmentSummary> {
+// The optional vendorId narrows every figure to one contractor — used by
+// the contractor-filtered MOHESR equipment report (FR-023 #5).
+export async function loadEquipmentSummary(
+  mode: EquipmentSummaryMode,
+  vendorId?: string,
+): Promise<EquipmentSummary> {
+  const itemFilter: Record<string, unknown> = { isArchived: false };
+  const dcFilter: Record<string, unknown> = {};
+  if (vendorId != null) {
+    itemFilter.responsibleVendorId = vendorId;
+    dcFilter.responsibleVendorId = vendorId;
+  }
   const [items, dcItems, assessment] = await Promise.all([
-    EquipmentItemModel.find({ isArchived: false }).lean(),
-    DcReadinessItemModel.find().lean(),
+    EquipmentItemModel.find(itemFilter).lean(),
+    DcReadinessItemModel.find(dcFilter).lean(),
     ReadinessAssessmentModel.findOne().lean(),
   ]);
 

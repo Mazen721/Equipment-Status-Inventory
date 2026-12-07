@@ -412,7 +412,10 @@ export interface SpaceSurveyExportRow {
   attributes: Partial<Record<RoomAttributeKey, RoomAttributeValue>>;
 }
 
-function attributeCellText(key: RoomAttributeKey, value: RoomAttributeValue | undefined): string {
+export function spaceAttributeCellText(
+  key: RoomAttributeKey,
+  value: RoomAttributeValue | undefined,
+): string {
   if (key === 'additionalNotes' && value?.specNote != null && value.specNote !== '') {
     return value.specNote;
   }
@@ -423,6 +426,34 @@ function attributeCellText(key: RoomAttributeKey, value: RoomAttributeValue | un
   if (value.sizeInches != null) details.push(`${value.sizeInches} بوصة`);
   if (value.specNote != null && value.specNote !== '') details.push(value.specNote);
   return details.length === 0 ? label : `${label} — ${details.join(' — ')}`;
+}
+
+/**
+ * Loads the export rows behind GET /api/spaces/export-excel and the
+ * `spaces-survey` official report (T064) — one assembly, two channels.
+ */
+export async function loadSpaceSurveyExportRows(
+  buildingId?: string,
+): Promise<SpaceSurveyExportRow[]> {
+  const filter: Record<string, unknown> = { isArchived: false };
+  if (buildingId != null) filter.buildingId = buildingId;
+  const [spaces, buildings, floors] = await Promise.all([
+    SpaceModel.find(filter).sort({ code: 1 }),
+    BuildingModel.find(),
+    FloorModel.find(),
+  ]);
+  const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
+  const floorLabelById = new Map(floors.map((f) => [f._id.toString(), f.labelAr]));
+  return spaces.map((space) => ({
+    buildingCode: buildingById.get(space.buildingId.toString())?.code ?? '',
+    floorLabelAr: floorLabelById.get(space.floorId.toString()) ?? '',
+    code: space.code,
+    nameAr: space.nameAr,
+    spaceType: space.spaceType,
+    studentCapacity: space.studentCapacity,
+    areaSqm: space.areaSqm,
+    attributes: space.attributes,
+  }));
 }
 
 /** The `spaces-survey` workbook builder behind GET /api/spaces/export-excel. */
@@ -454,7 +485,7 @@ export async function buildSpacesSurveyWorkbookBuffer(
       SPACE_TYPE_LABELS_AR[row.spaceType],
       row.studentCapacity ?? '',
       row.areaSqm ?? '',
-      ...ROOM_ATTRIBUTE_KEYS.map((key) => attributeCellText(key, row.attributes[key])),
+      ...ROOM_ATTRIBUTE_KEYS.map((key) => spaceAttributeCellText(key, row.attributes[key])),
     ]);
   }
   sheet.columns.forEach((column) => {

@@ -1,0 +1,163 @@
+/* DESIGN.md §10.11 — official reports print stylesheet (T066).
+   The Reports Center renders each report as a `.print-sheet` article styled
+   after the official paper document: light-zone emblem masthead, navy
+   headings, gold hairline dividers, page-break-safe Cairo tables with
+   tabular numbers, and signature blocks. On paper, all application chrome
+   (headers, dock, banners, controls) disappears and only the sheet prints. */
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+.print-sheet {
+  background: #ffffff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 28px;
+  color: var(--color-text-body);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.sheet-masthead {
+  background: #f4f7fa;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+}
+
+.sheet-title {
+  color: #04143b;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.4;
+  margin: 18px 0 4px;
+}
+
+.sheet-meta {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  margin: 0 0 6px;
+}
+
+.sheet-divider {
+  border: none;
+  border-top: 2px solid #d4af37;
+  margin: 10px 0 16px;
+}
+
+.sheet-section-title {
+  color: #04143b;
+  font-size: 16px;
+  font-weight: 700;
+  margin: 20px 0 8px;
+}
+
+.report-table-wrap {
+  overflow-x: auto;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table th {
+  background: #04143b;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: start;
+  padding: 8px;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.report-table td {
+  padding: 7px 8px;
+  border: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.report-table td.numeric,
+.report-table th.numeric {
+  text-align: center;
+}
+
+.signature-block {
+  display: flex;
+  gap: 32px;
+  flex-wrap: wrap;
+  margin-top: 36px;
+}
+
+.signature-cell {
+  flex: 1 1 180px;
+  text-align: center;
+}
+
+.signature-line {
+  border-top: 1.5px solid #04143b;
+  margin-top: 44px;
+  padding-top: 6px;
+  font-weight: 700;
+  color: #04143b;
+  font-size: 13px;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  /* Application chrome never reaches paper. */
+  .shell-desktop-only,
+  .shell-mobile-only,
+  .no-print {
+    display: none !important;
+  }
+
+  .app-container {
+    max-width: none;
+    padding: 0;
+  }
+
+  .app-main {
+    padding: 0;
+  }
+
+  .print-sheet {
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0;
+  }
+
+  .report-table-wrap {
+    overflow: visible;
+  }
+
+  .report-table {
+    font-size: 10.5px;
+  }
+
+  /* The 22-attribute spaces matrix is the one legitimately wide table. */
+  .report-table-wide {
+    font-size: 7.5px;
+  }
+
+  .report-table thead {
+    display: table-header-group;
+  }
+
+  .report-table tr,
+  .signature-block,
+  .sheet-masthead {
+    break-inside: avoid;
+  }
+}

@@ -8,9 +8,11 @@ import {
   type EquipmentImportResult,
   type EquipmentStatus,
   type EquipmentSummary,
+  type MohesrEquipmentCategory,
 } from 'shared';
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel } from '../models/building.model.js';
+import { loadEquipmentSummary } from './equipment-summary.service.js';
 import { DcReadinessItemModel } from '../models/dc-readiness-item.model.js';
 import { EquipmentItemModel } from '../models/equipment-item.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
@@ -262,6 +264,7 @@ export interface MohesrEquipmentExportData {
   }>;
   equipmentRows: Array<{
     itemCode: string;
+    category: MohesrEquipmentCategory;
     buildingLabel: string;
     description: string;
     proposedDeliveryDate: Date | null;
@@ -280,7 +283,7 @@ const NAVY_HEADER_FONT = { name: 'Cairo', bold: true, color: { argb: 'FFFFFFFF' 
 
 // Canonical English status labels for the official sheet; the Arabic badge
 // label rides alongside in the Summary sheet.
-const STATUS_LABELS_EN: Record<EquipmentStatus, string> = {
+export const EQUIPMENT_STATUS_LABELS_EN: Record<EquipmentStatus, string> = {
   not_delivered: 'Not delivered',
   delivered_not_installed: 'Delivered but not installed',
   delivered_not_approved: 'Delivered but not approved',
@@ -330,7 +333,7 @@ function addEquipmentDataSheet(workbook: ExcelJS.Workbook, data: MohesrEquipment
     sheet.addRow([
       `${row.nameEn} / ${row.nameAr}`,
       row.description,
-      STATUS_LABELS_EN[row.status],
+      EQUIPMENT_STATUS_LABELS_EN[row.status],
       row.vendorName,
       row.expectedDate ?? '',
       row.notes,
@@ -359,7 +362,7 @@ function addEquipmentDataSheet(workbook: ExcelJS.Workbook, data: MohesrEquipment
       row.description,
       row.proposedDeliveryDate ?? '',
       row.quantity,
-      STATUS_LABELS_EN[row.status],
+      EQUIPMENT_STATUS_LABELS_EN[row.status],
       row.vendorName,
       row.currentExpectedDate ?? '',
       row.warrantyOrLicenseExpiry ?? '',
@@ -377,7 +380,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, summary: EquipmentSummary):
     sheet.addRow([
       'Category / الفئة',
       ...EQUIPMENT_STATUSES.map(
-        (status) => `${STATUS_LABELS_EN[status]} / ${EQUIPMENT_STATUS_BADGES[status].labelAr}`,
+        (status) => `${EQUIPMENT_STATUS_LABELS_EN[status]} / ${EQUIPMENT_STATUS_BADGES[status].labelAr}`,
       ),
       'Total / الإجمالي',
     ]),
@@ -415,4 +418,64 @@ export async function buildMohesrEquipmentWorkbookBuffer(
   addSummarySheet(workbook, data.summary);
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer as unknown as Uint8Array);
+}
+
+/**
+ * Loads the export data behind GET /api/equipment/export-excel and the
+ * `mohesr-equipment` official report (T064) — one assembly, two channels.
+ * The optional vendorId produces the contractor-filtered variant: rows and
+ * summary figures alike cover only that contractor's items.
+ */
+export async function loadMohesrEquipmentExportData(
+  vendorId?: string,
+): Promise<MohesrEquipmentExportData> {
+  const itemFilter: Record<string, unknown> = { isArchived: false };
+  const dcFilter: Record<string, unknown> = {};
+  if (vendorId != null) {
+    itemFilter.responsibleVendorId = vendorId;
+    dcFilter.responsibleVendorId = vendorId;
+  }
+  const [items, dcItems, buildings, vendors, summary] = await Promise.all([
+    EquipmentItemModel.find(itemFilter).sort({ itemCode: 1 }),
+    DcReadinessItemModel.find(dcFilter),
+    BuildingModel.find(),
+    VendorModel.find(),
+    loadEquipmentSummary('items', vendorId),
+  ]);
+  const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
+  const vendorNameById = new Map(vendors.map((v) => [v._id.toString(), v.name]));
+  const vendorNameOf = (responsibleVendorId: { toString(): string } | null | undefined): string =>
+    responsibleVendorId != null
+      ? (vendorNameById.get(responsibleVendorId.toString()) ?? '')
+      : '';
+  return {
+    universityProfile: summary.universityProfile,
+    dcRows: dcItems.map((item) => ({
+      nameEn: item.nameEn,
+      nameAr: item.nameAr,
+      description: item.description,
+      status: item.status,
+      vendorName: vendorNameOf(item.responsibleVendorId),
+      expectedDate: item.expectedDate,
+      notes: item.notes,
+    })),
+    equipmentRows: items.map((item) => {
+      const building = buildingById.get(item.buildingId.toString());
+      return {
+        itemCode: item.itemCode,
+        category: item.mohesrCategory,
+        buildingLabel:
+          building == null ? '' : building.code === 'DC' ? 'Data Center' : building.nameAr,
+        description: item.description,
+        proposedDeliveryDate: item.proposedDeliveryDate,
+        quantity: item.quantity,
+        status: item.status,
+        vendorName: vendorNameOf(item.responsibleVendorId),
+        currentExpectedDate: item.currentExpectedDate,
+        warrantyOrLicenseExpiry: item.warrantyOrLicenseExpiry,
+        notes: item.notes,
+      };
+    }),
+    summary,
+  };
 }

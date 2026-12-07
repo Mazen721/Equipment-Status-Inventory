@@ -1,0 +1,427 @@
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router';
+import {
+  OBSTACLE_SEVERITIES,
+  OBSTACLE_SEVERITY_BADGES,
+  OBSTACLE_STATUSES,
+  OBSTACLE_STATUS_BADGES,
+  REPORT_TITLES_AR,
+  REPORT_TYPES,
+  type AnyReportData,
+  type BuildingListItem,
+  type HandoverPlanListItem,
+  type ReportType,
+  type SystemCategory,
+  type VendorListItem,
+} from 'shared';
+import ReportSheet from '../components/reports/ReportSheet.js';
+import { ApiError, apiDownload, apiGet, saveDownloadedFile } from '../lib/api-client.js';
+
+// Official Reports Center (FR-023, T067): parameter filters per report,
+// live A4 print preview of the /data payload (printed via @media print —
+// never a server binary PDF), and .xlsx downloads. URL query params
+// (?reportType=…&vendorId=…) auto-select a contractor-filtered report,
+// which is how VendorsAndUsersPage deep-links here.
+
+interface ReportFilters {
+  date: string;
+  dateFrom: string;
+  dateTo: string;
+  buildingId: string;
+  systemId: string;
+  severity: string;
+  status: string;
+  vendorId: string;
+  handoverPlanId: string;
+}
+
+const EMPTY_FILTERS: ReportFilters = {
+  date: new Date().toISOString().slice(0, 10),
+  dateFrom: '',
+  dateTo: '',
+  buildingId: '',
+  systemId: '',
+  severity: '',
+  status: '',
+  vendorId: '',
+  handoverPlanId: '',
+};
+
+const inputStyle = {
+  width: '100%',
+  minHeight: '44px',
+  padding: '8px 10px',
+  borderRadius: '10px',
+  border: '1px solid var(--color-border-strong)',
+  background: '#ffffff',
+  color: 'var(--color-text-body)',
+} as const;
+
+function Field({ labelAr, children }: { labelAr: string; children: ReactNode }) {
+  return (
+    <label style={{ display: 'block', minWidth: '170px', flex: '1 1 170px' }}>
+      <span
+        style={{
+          display: 'block',
+          marginBottom: '6px',
+          fontSize: '13px',
+          fontWeight: 600,
+          color: 'var(--color-text-secondary)',
+        }}
+      >
+        {labelAr}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function buildQuery(reportType: ReportType, filters: ReportFilters): string {
+  const params = new URLSearchParams();
+  const set = (key: string, value: string) => {
+    if (value !== '') params.set(key, value);
+  };
+  if (reportType === 'daily-handover') {
+    set('date', filters.date);
+    set('buildingId', filters.buildingId);
+    set('systemId', filters.systemId);
+    set('vendorId', filters.vendorId);
+  } else if (reportType === 'obstacles') {
+    set('buildingId', filters.buildingId);
+    set('systemId', filters.systemId);
+    set('severity', filters.severity);
+    set('status', filters.status);
+    set('vendorId', filters.vendorId);
+    set('dateFrom', filters.dateFrom);
+    set('dateTo', filters.dateTo);
+  } else if (reportType === 'final-handover') {
+    set('handoverPlanId', filters.handoverPlanId);
+  } else if (reportType === 'spaces-survey') {
+    set('buildingId', filters.buildingId);
+  } else if (reportType === 'mohesr-equipment') {
+    set('vendorId', filters.vendorId);
+  }
+  const query = params.toString();
+  return query === '' ? '' : `?${query}`;
+}
+
+export default function ReportsCenterPage() {
+  const location = useLocation();
+  const [reportType, setReportType] = useState<ReportType>('daily-handover');
+  const [filters, setFilters] = useState<ReportFilters>(EMPTY_FILTERS);
+  const [applied, setApplied] = useState<{ type: ReportType; filters: ReportFilters }>({
+    type: 'daily-handover',
+    filters: EMPTY_FILTERS,
+  });
+  const [data, setData] = useState<AnyReportData | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const [buildings, setBuildings] = useState<BuildingListItem[]>([]);
+  const [systems, setSystems] = useState<SystemCategory[]>([]);
+  const [vendors, setVendors] = useState<VendorListItem[]>([]);
+  const [plans, setPlans] = useState<HandoverPlanListItem[]>([]);
+
+  // One-click contractor reports arrive as URL query params.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const typeParam = params.get('reportType');
+    const vendorParam = params.get('vendorId');
+    if (typeParam == null && vendorParam == null) return;
+    const nextType = REPORT_TYPES.includes(typeParam as ReportType)
+      ? (typeParam as ReportType)
+      : 'obstacles';
+    const nextFilters = { ...EMPTY_FILTERS, vendorId: vendorParam ?? '' };
+    setReportType(nextType);
+    setFilters(nextFilters);
+    setApplied({ type: nextType, filters: nextFilters });
+  }, [location.search]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [buildingsRes, systemsRes, vendorsRes, plansRes] = await Promise.all([
+          apiGet<{ buildings: BuildingListItem[] }>('/buildings'),
+          apiGet<{ systems: SystemCategory[] }>('/systems'),
+          apiGet<{ vendors: VendorListItem[] }>('/vendors'),
+          apiGet<{ plans: HandoverPlanListItem[] }>('/handover-plans'),
+        ]);
+        setBuildings(buildingsRes.buildings);
+        setSystems(systemsRes.systems);
+        setVendors(vendorsRes.vendors);
+        setPlans(plansRes.plans.filter((plan) => plan.approvalStatus === 'approved'));
+      } catch {
+        // Filter option lists are auxiliary; the report itself reports errors.
+      }
+    })();
+  }, []);
+
+  const loadReport = useCallback(async (type: ReportType, activeFilters: ReportFilters) => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const payload = await apiGet<AnyReportData>(
+        `/reports/${type}/data${buildQuery(type, activeFilters)}`,
+      );
+      setData(payload);
+    } catch (err) {
+      setData(null);
+      setLoadError(
+        err instanceof ApiError ? err.message : 'تعذر تحميل التقرير، حاول مرة أخرى',
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReport(applied.type, applied.filters);
+  }, [applied, loadReport]);
+
+  const buildingNameById = useMemo(
+    () => new Map(buildings.map((b) => [b.id ?? '', b.nameAr])),
+    [buildings],
+  );
+  const systemNameById = useMemo(
+    () => new Map(systems.map((s) => [s.id ?? '', s.nameAr])),
+    [systems],
+  );
+
+  const applyFilters = () => setApplied({ type: reportType, filters });
+  const changeReportType = (next: ReportType) => {
+    setReportType(next);
+    setApplied({ type: next, filters });
+  };
+
+  const downloadExcel = async () => {
+    setIsDownloading(true);
+    try {
+      const blob = await apiDownload(
+        `/reports/${applied.type}/excel${buildQuery(applied.type, applied.filters)}`,
+      );
+      saveDownloadedFile(blob, `${applied.type}.xlsx`);
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError ? err.message : 'تعذر تنزيل ملف Excel، حاول مرة أخرى',
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const showBuilding = ['daily-handover', 'obstacles', 'spaces-survey'].includes(reportType);
+  const showSystem = ['daily-handover', 'obstacles'].includes(reportType);
+  const showVendor = ['daily-handover', 'obstacles', 'mohesr-equipment'].includes(reportType);
+
+  return (
+    <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <section className="card no-print">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '12px',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', margin: 0 }}>
+            مركز التقارير الرسمية
+          </h1>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void downloadExcel()}
+              disabled={isDownloading || data == null}
+            >
+              {isDownloading ? 'جارٍ التنزيل…' : 'تنزيل Excel'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.print()}
+              disabled={data == null}
+            >
+              طباعة / حفظ PDF
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '16px' }}>
+          <Field labelAr="نوع التقرير">
+            <select
+              style={inputStyle}
+              value={reportType}
+              onChange={(event) => changeReportType(event.target.value as ReportType)}
+            >
+              {REPORT_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {REPORT_TITLES_AR[type]}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          {reportType === 'daily-handover' && (
+            <Field labelAr="تاريخ اليوم">
+              <input
+                type="date"
+                style={inputStyle}
+                value={filters.date}
+                onChange={(event) => setFilters({ ...filters, date: event.target.value })}
+              />
+            </Field>
+          )}
+
+          {reportType === 'final-handover' && (
+            <Field labelAr="خطة الاستلام المعتمدة">
+              <select
+                style={inputStyle}
+                value={filters.handoverPlanId}
+                onChange={(event) =>
+                  setFilters({ ...filters, handoverPlanId: event.target.value })
+                }
+              >
+                <option value="">اختر خطة معتمدة…</option>
+                {plans.map((plan) => (
+                  <option key={plan.id} value={plan.id ?? ''}>
+                    {buildingNameById.get(plan.buildingId) ?? plan.buildingId} ×{' '}
+                    {systemNameById.get(plan.systemId) ?? plan.systemId}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+
+          {showBuilding && (
+            <Field labelAr="المبنى">
+              <select
+                style={inputStyle}
+                value={filters.buildingId}
+                onChange={(event) => setFilters({ ...filters, buildingId: event.target.value })}
+              >
+                <option value="">كل المباني</option>
+                {buildings.map((building) => (
+                  <option key={building.id} value={building.id ?? ''}>
+                    {building.nameAr}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+
+          {showSystem && (
+            <Field labelAr="النظام">
+              <select
+                style={inputStyle}
+                value={filters.systemId}
+                onChange={(event) => setFilters({ ...filters, systemId: event.target.value })}
+              >
+                <option value="">كل الأنظمة</option>
+                {systems.map((system) => (
+                  <option key={system.id} value={system.id ?? ''}>
+                    {system.nameAr}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+
+          {reportType === 'obstacles' && (
+            <>
+              <Field labelAr="الخطورة">
+                <select
+                  style={inputStyle}
+                  value={filters.severity}
+                  onChange={(event) => setFilters({ ...filters, severity: event.target.value })}
+                >
+                  <option value="">كل درجات الخطورة</option>
+                  {OBSTACLE_SEVERITIES.map((severity) => (
+                    <option key={severity} value={severity}>
+                      {OBSTACLE_SEVERITY_BADGES[severity].labelAr}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field labelAr="الحالة">
+                <select
+                  style={inputStyle}
+                  value={filters.status}
+                  onChange={(event) => setFilters({ ...filters, status: event.target.value })}
+                >
+                  <option value="">كل الحالات</option>
+                  {OBSTACLE_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {OBSTACLE_STATUS_BADGES[status].labelAr}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field labelAr="من تاريخ">
+                <input
+                  type="date"
+                  style={inputStyle}
+                  value={filters.dateFrom}
+                  onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value })}
+                />
+              </Field>
+              <Field labelAr="إلى تاريخ">
+                <input
+                  type="date"
+                  style={inputStyle}
+                  value={filters.dateTo}
+                  onChange={(event) => setFilters({ ...filters, dateTo: event.target.value })}
+                />
+              </Field>
+            </>
+          )}
+
+          {showVendor && (
+            <Field labelAr="المقاول">
+              <select
+                style={inputStyle}
+                value={filters.vendorId}
+                onChange={(event) => setFilters({ ...filters, vendorId: event.target.value })}
+              >
+                <option value="">كل المقاولين</option>
+                {vendors.map((vendor) => (
+                  <option key={vendor.id} value={vendor.id ?? ''}>
+                    {vendor.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+        </div>
+
+        <div style={{ marginTop: '14px' }}>
+          <button type="button" className="btn btn-primary" onClick={applyFilters}>
+            تطبيق المرشحات
+          </button>
+        </div>
+        {loadError != null && (
+          <p style={{ color: 'var(--color-danger-fg)', margin: '12px 0 0' }} role="alert">
+            {loadError}
+          </p>
+        )}
+      </section>
+
+      {isLoading && data == null ? (
+        <div className="skeleton-block" style={{ height: '420px' }} aria-label="جارٍ تحميل التقرير" />
+      ) : data != null ? (
+        <ReportSheet data={data} />
+      ) : (
+        !isLoading &&
+        loadError == null && (
+          <section className="card">
+            <p style={{ color: 'var(--color-text-secondary)', margin: 0 }}>
+              اختر نوع التقرير والمرشحات لعرض المعاينة الرسمية.
+            </p>
+          </section>
+        )
+      )}
+    </div>
+  );
+}
