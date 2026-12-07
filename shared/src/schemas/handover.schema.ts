@@ -136,7 +136,7 @@ export const inspectionRecordSchema = z.object({
 });
 export type InspectionRecord = z.infer<typeof inspectionRecordSchema>;
 
-// One offline outbox operation (contracts/rest-api.md §3). Photos travel
+// One offline outbox operation (contracts/rest-api.md §4). Photos travel
 // separately through the chunked upload endpoint and are referenced here by
 // clientPhotoIds; a blocked operation cannot commit before its photos land.
 export const syncOperationSchema = z.object({
@@ -147,6 +147,8 @@ export const syncOperationSchema = z.object({
   result: z.enum(INSPECTION_RESULTS),
   targetObstacleId: objectId.optional(),
   notes: z.string().optional(),
+  // Mandatory on a passing obstacle re-test (contracts/rest-api.md §4).
+  resolutionNotes: z.string().optional(),
   clientPhotoIds: z.array(z.string()),
   capturedAt: z.coerce.date(),
   obstacle: z
@@ -209,3 +211,135 @@ export const obstacleSchema = z.object({
   closureDurationDays: z.number().int().min(0).nullable().optional(),
 });
 export type Obstacle = z.infer<typeof obstacleSchema>;
+
+// ---------------------------------------------------------------------------
+// Phase 7 write contracts (contracts/rest-api.md §4)
+// ---------------------------------------------------------------------------
+
+export const createHandoverPlanSchema = z.object({
+  buildingId: objectId,
+  systemId: objectId,
+  targetStartDate: z.coerce.date(),
+  targetEndDate: z.coerce.date(),
+  plannedPointCount: z.number().int().min(0),
+  leadInspectorId: objectId.nullable().optional(),
+});
+export type CreateHandoverPlanRequest = z.infer<typeof createHandoverPlanSchema>;
+
+export const updateHandoverPlanSchema = createHandoverPlanSchema
+  .omit({ buildingId: true, systemId: true })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateHandoverPlanRequest = z.infer<typeof updateHandoverPlanSchema>;
+
+// Final approval is allowed below 100% ONLY with documented admin exception
+// notes (data-model.md §4 rule 3); the service enforces that gate.
+export const approveHandoverPlanSchema = z.object({
+  exceptionNotes: z.string().trim().min(1).optional(),
+});
+export type ApproveHandoverPlanRequest = z.infer<typeof approveHandoverPlanSchema>;
+
+export const exceptionNotesSchema = z.object({
+  exceptionNotes: z.string().trim().min(1),
+});
+export type ExceptionNotesRequest = z.infer<typeof exceptionNotesSchema>;
+
+export const createHandoverPointSchema = z.object({
+  code: z.string().trim().min(1),
+  buildingId: objectId,
+  floorId: objectId.optional(),
+  spaceId: objectId.optional(),
+  systemId: objectId,
+  equipmentItemId: objectId.optional(),
+  titleAr: z.string().trim().min(1),
+  descriptionAr: z.string().trim().default(''),
+  assignedInspectorId: objectId.nullable().optional(),
+  responsibleVendorId: objectId.nullable().optional(),
+  mapMarker: mapPositionSchema.optional(),
+});
+export type CreateHandoverPointRequest = z.infer<typeof createHandoverPointSchema>;
+
+// Admin reassigns / any editor nudges map coordinates; the service rejects
+// every patch on a Final-Handover-locked point with 409 CONFLICT.
+export const updateHandoverPointSchema = z
+  .object({
+    titleAr: z.string().trim().min(1),
+    descriptionAr: z.string().trim(),
+    assignedInspectorId: objectId.nullable(),
+    responsibleVendorId: objectId.nullable(),
+    mapMarker: mapPositionSchema.nullable(),
+  })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateHandoverPointRequest = z.infer<typeof updateHandoverPointSchema>;
+
+// Single online inspection (POST /api/inspections): same payload shape as one
+// offline sync operation, minus the operation type (always an inspection).
+export const onlineInspectionSchema = syncOperationSchema.omit({ operationType: true });
+export type OnlineInspectionRequest = z.infer<typeof onlineInspectionSchema>;
+
+export const obstacleStatusUpdateSchema = z.object({
+  status: z.enum(['in_progress', 'awaiting_retest']),
+});
+export type ObstacleStatusUpdateRequest = z.infer<typeof obstacleStatusUpdateSchema>;
+
+export const resolveConflictSchema = z.object({
+  decision: z.enum(['confirm', 'discard']),
+  notes: z.string().trim().default(''),
+});
+export type ResolveConflictRequest = z.infer<typeof resolveConflictSchema>;
+
+export const retestObstacleSchema = z.object({
+  clientOperationId: z.string().min(1),
+  baseRevision: z.number().int().min(1),
+  result: z.enum(['passed', 'blocked']),
+  resolutionNotes: z.string().trim().min(1),
+  clientPhotoIds: z.array(z.string()).default([]),
+  capturedAt: z.coerce.date().optional(),
+});
+export type RetestObstacleRequest = z.infer<typeof retestObstacleSchema>;
+
+// ---------------------------------------------------------------------------
+// Phase 7 read DTOs
+// ---------------------------------------------------------------------------
+
+// Plan row enriched with live completion against its non-archived points:
+// `completionPct` is measured against the ACTUAL point count, while
+// `plannedPointCount` stays visible so plan-vs-actual drift is explicit.
+export type HandoverPlanListItem = HandoverPlan & {
+  totalPoints: number;
+  passedPoints: number;
+  completionPct: number;
+  isDelayed: boolean;
+};
+
+// Point row for lists and the `mine=true` offline bootstrap; `activeObstacles`
+// carries the open/in_progress/awaiting_retest obstacles so the client can
+// offer offline re-tests without another round-trip.
+export type HandoverPointListItem = HandoverPoint & {
+  isLocked: boolean;
+  activeObstacles: Obstacle[];
+};
+
+export type HandoverPointDetail = HandoverPointListItem & {
+  inspections: InspectionRecord[];
+  auditTimeline: import('./reports.schema.js').AuditEntry[];
+};
+
+// POST /api/handover-points/import-excel result: malformed rows are skipped
+// loudly with Arabic row-number errors; existing point codes are never
+// silently overwritten by an import.
+export interface HandoverPointImportRowError {
+  rowNumber: number;
+  code: string | null;
+  messageAr: string;
+}
+
+export interface HandoverPointImportResult {
+  createdCount: number;
+  rowErrors: HandoverPointImportRowError[];
+}

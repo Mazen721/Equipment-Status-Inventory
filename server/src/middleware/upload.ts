@@ -66,6 +66,25 @@ export function handleDocumentUpload(req: Request, res: Response, next: NextFunc
   });
 }
 
+/** Photo counterpart of handleDocumentUpload (10 MB chunked photo gate). */
+export function handlePhotoUpload(req: Request, res: Response, next: NextFunction): void {
+  photoUpload.single('file')(req, res, (err: unknown) => {
+    if (err == null) {
+      next();
+      return;
+    }
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      next(new AppError(422, 'VALIDATION_ERROR', 'حجم الصورة يتجاوز الحد الأقصى 10 ميجابايت'));
+      return;
+    }
+    next(
+      err instanceof multer.MulterError
+        ? new AppError(422, 'VALIDATION_ERROR', 'تعذر استقبال الصورة المرفوعة')
+        : err,
+    );
+  });
+}
+
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/png': '.png',
   'image/jpeg': '.jpg',

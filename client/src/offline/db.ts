@@ -12,6 +12,8 @@ export type PhotoUploadState = 'pending' | 'uploading' | 'uploaded' | 'error';
 // Cached HandoverPointDTO + display labels for the «فحصي» list (data-model §3).
 export interface AssignedPointCacheRow {
   id: string;
+  /** Real point code (HP-…) — stored so the offline list never shows raw ids. */
+  code?: string;
   buildingId: string;
   floorId: string;
   spaceId: string;

@@ -8,7 +8,9 @@ import { AuthProvider, useAuth } from './lib/auth-context.js';
 import { userInitials } from './lib/user-initials.js';
 import BuildingsAndSpacesPage from './pages/BuildingsAndSpacesPage.js';
 import DashboardPage from './pages/DashboardPage.js';
+import HandoverAndInspectionsPage from './pages/HandoverAndInspectionsPage.js';
 import MapsAndDocumentsPage from './pages/MapsAndDocumentsPage.js';
+import ObstaclesPage from './pages/ObstaclesPage.js';
 import SpaceDetailPage from './pages/SpaceDetailPage.js';
 import SystemsAndEquipmentPage from './pages/SystemsAndEquipmentPage.js';
 import LoginPage from './pages/LoginPage.js';
@@ -151,6 +153,10 @@ function ShellLayout() {
         <SpaceDetailPage spaceId={spaceDetailId} />
       ) : location.pathname === '/buildings' ? (
         <BuildingsAndSpacesPage />
+      ) : location.pathname === '/handover' ? (
+        <HandoverAndInspectionsPage />
+      ) : location.pathname === '/obstacles' ? (
+        <ObstaclesPage />
       ) : location.pathname === '/maps' ? (
         <MapsAndDocumentsPage />
       ) : location.pathname === '/systems' ? (

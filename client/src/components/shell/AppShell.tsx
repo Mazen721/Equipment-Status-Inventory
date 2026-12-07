@@ -4,6 +4,7 @@ import DesktopHeader, { type ShellNavItem } from './DesktopHeader.js';
 import MobileDock, { type DockItem } from './MobileDock.js';
 import MobileTopBar from './MobileTopBar.js';
 import NotificationBell from './NotificationBell.js';
+import OfflineSyncBanner from './OfflineSyncBanner.js';
 
 interface AppShellProps {
   navItems: readonly ShellNavItem[];
@@ -66,7 +67,10 @@ export default function AppShell({
           onBellClick={openBell}
         />
       </div>
-      <main className="app-container app-main">{children}</main>
+      <main className="app-container app-main">
+        <OfflineSyncBanner />
+        {children}
+      </main>
       <div className="shell-mobile-only">
         <MobileDock items={dockItems} activeKey={activeDockKey} onNavigate={onDockNavigate} />
       </div>
