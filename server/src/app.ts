@@ -20,6 +20,7 @@ import { handoverPointsRouter } from './routes/handover-points.routes.js';
 import { inspectionsRouter } from './routes/inspections.routes.js';
 import { notificationsRouter } from './routes/notifications.routes.js';
 import { obstaclesRouter } from './routes/obstacles.routes.js';
+import { readinessRouter } from './routes/readiness.routes.js';
 import { systemsRouter } from './routes/systems.routes.js';
 import { usersRouter } from './routes/users.routes.js';
 import { vendorsRouter } from './routes/vendors.routes.js';
@@ -77,6 +78,7 @@ export function createApp(): Express {
   app.use('/api/handover-points', handoverPointsRouter);
   app.use('/api/inspections', inspectionsRouter);
   app.use('/api/obstacles', obstaclesRouter);
+  app.use('/api/readiness', readinessRouter);
   app.use('/api/documents', documentsRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/audit', auditRouter);

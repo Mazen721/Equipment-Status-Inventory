@@ -256,3 +256,17 @@ export const READINESS_LIVE_METRIC_KEYS = [
   'servers_warranty_pct',
 ] as const;
 export type ReadinessLiveMetricKey = (typeof READINESS_LIVE_METRIC_KEYS)[number];
+
+export const READINESS_LIVE_METRIC_LABELS_AR: Record<ReadinessLiveMetricKey, string> = {
+  campus_buildings_count: 'عدد مباني الحرم الجامعي',
+  smart_classrooms_count: 'عدد القاعات الذكية',
+  interactive_screens_count: 'عدد الشاشات التفاعلية',
+  lab_pcs_count: 'عدد أجهزة معامل الحاسب',
+  printers_copiers_scanners: 'عدد الطابعات والناسخات والماسحات',
+  access_switches_count: 'عدد محولات الوصول',
+  core_switches_count: 'عدد المحولات الرئيسية',
+  wifi_aps_count: 'عدد نقاط الوصول اللاسلكية',
+  physical_servers_count: 'عدد الخوادم الفعلية',
+  ip_cameras_count: 'عدد كاميرات المراقبة الشبكية',
+  servers_warranty_pct: 'نسبة الخوادم ذات الضمان الساري',
+};
