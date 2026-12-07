@@ -1,4 +1,4 @@
-import { Bell } from 'lucide-react';
+import { Bell, LogOut } from 'lucide-react';
 import BrandLockup from './BrandLockup.js';
 
 export interface ShellNavItem {
@@ -14,6 +14,7 @@ interface DesktopHeaderProps {
   userInitials: string;
   unreadCount: number;
   onBellClick?: () => void;
+  onLogoutClick?: () => void;
 }
 
 // DESIGN.md §7.1 (Dorak Direction A): 80px glass-navy bar, light logo zone,
@@ -27,6 +28,7 @@ export default function DesktopHeader({
   userInitials,
   unreadCount,
   onBellClick,
+  onLogoutClick,
 }: DesktopHeaderProps) {
   return (
     <header
@@ -144,6 +146,28 @@ export default function DesktopHeader({
             </span>
           )}
         </button>
+        {onLogoutClick != null && (
+          <button
+            type="button"
+            onClick={onLogoutClick}
+            aria-label="تسجيل الخروج"
+            title="تسجيل الخروج"
+            style={{
+              width: '44px',
+              height: '44px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'transparent',
+              border: 'none',
+              borderRadius: '10px',
+              cursor: 'pointer',
+              color: '#ffffff',
+            }}
+          >
+            <LogOut size={20} />
+          </button>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span
             aria-hidden="true"

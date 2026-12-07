@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { OBSTACLE_SEVERITIES, USER_ROLES } from '../enums.js';
+import {
+  OBSTACLE_SEVERITIES,
+  OBSTACLE_STATUSES,
+  ROOM_ATTRIBUTE_KEYS,
+  USER_ROLES,
+} from '../enums.js';
 
 const objectId = z.string().min(1);
 
@@ -96,57 +101,131 @@ export const reportExportQuerySchema = z.object({
 });
 export type ReportExportQuery = z.infer<typeof reportExportQuerySchema>;
 
-// Structural rendering of the GET /api/dashboard/overview payload described
-// in contracts/rest-api.md §5.
+// GET /api/dashboard/overview payload (contracts/rest-api.md §5, FR-022,
+// T038). All counts cover non-archived records only, and the KPI totals are
+// sums of the same grouped point counts the matrix cells render, so the two
+// views reconcile exactly (SC-004). Completion percentages are null — never
+// a fabricated 0 — when their denominator is zero.
+const completionPercentage = z.number().min(0).max(100).nullable();
+const nonNegativeInt = z.number().int().min(0);
+
 export const dashboardOverviewSchema = z.object({
   kpis: z.object({
-    buildingsCount: z.number().int().min(0),
-    spacesCount: z.number().int().min(0),
-    equipmentCount: z.number().int().min(0),
-    openObstaclesCount: z.number().int().min(0),
-    overdueObstaclesCount: z.number().int().min(0),
-    overallCompletionPercentage: z.number().min(0).max(100),
+    buildingsCount: nonNegativeInt,
+    spacesCount: nonNegativeInt,
+    equipmentCount: nonNegativeInt,
+    totalPoints: nonNegativeInt,
+    passedPoints: nonNegativeInt,
+    blockedPoints: nonNegativeInt,
+    pendingPoints: nonNegativeInt,
+    notTestablePoints: nonNegativeInt,
+    overallCompletionPercentage: completionPercentage,
+    openObstaclesCount: nonNegativeInt,
+    overdueObstaclesCount: nonNegativeInt,
+    conflictReviewObstaclesCount: nonNegativeInt,
+    awaitingRetestObstaclesCount: nonNegativeInt,
+    licensesExpiringWithin30DaysCount: nonNegativeInt,
+    activeVendorsCount: nonNegativeInt,
   }),
+  // One entry per building (rows) and per matrix system (columns) so the
+  // client can render headers without extra lookups; cells join by id.
+  matrixBuildings: z.array(
+    z.object({ buildingId: objectId, buildingCode: z.string(), buildingNameAr: z.string() }),
+  ),
+  matrixSystems: z.array(
+    z.object({
+      systemId: objectId,
+      systemCode: z.string(),
+      systemNameAr: z.string(),
+      systemShortToken: z.string(),
+    }),
+  ),
   buildingSystemMatrix: z.array(
     z.object({
       buildingId: objectId,
       buildingCode: z.string(),
+      systemId: objectId,
       systemCode: z.string(),
-      plannedCount: z.number().int().min(0),
-      passedCount: z.number().int().min(0),
-      completionPercentage: z.number().min(0).max(100),
+      totalCount: nonNegativeInt,
+      passedCount: nonNegativeInt,
+      blockedCount: nonNegativeInt,
+      notTestableCount: nonNegativeInt,
+      pendingCount: nonNegativeInt,
+      completionPercentage,
     }),
   ),
-  obstaclesBySeverity: z.record(z.enum(OBSTACLE_SEVERITIES), z.number().int().min(0)),
+  // Severity breakdown counts ACTIVE obstacles only (status ≠ closed);
+  // the status breakdown is the full lifecycle distribution.
+  obstaclesBySeverity: z.record(z.enum(OBSTACLE_SEVERITIES), nonNegativeInt),
+  obstaclesByStatus: z.record(z.enum(OBSTACLE_STATUSES), nonNegativeInt),
   obstaclesByVendor: z.array(
     z.object({
       vendorId: objectId,
-      openCount: z.number().int().min(0),
-      overdueCount: z.number().int().min(0),
-      conflictReviewCount: z.number().int().min(0),
+      vendorCode: z.string(),
+      vendorName: z.string(),
+      openCount: nonNegativeInt,
+      overdueCount: nonNegativeInt,
+      conflictReviewCount: nonNegativeInt,
+      closedCount: nonNegativeInt,
     }),
   ),
+  roomTotals: z.object({
+    totalSpaces: nonNegativeInt,
+    smartClassroomsCount: nonNegativeInt,
+    roomsWithInactiveElectronicDoors: nonNegativeInt,
+    roomsLackingWifi: nonNegativeInt,
+    labPcTotal: nonNegativeInt,
+    officePcTotal: nonNegativeInt,
+    zeroThinClientTotal: nonNegativeInt,
+  }),
+  // Per-attribute gaps: missingCount counts state `not_installed` only, so
+  // `unknown` survey cells never inflate a negative gap (FR-008/FR-009).
   roomReadinessSummary: z.array(
     z.object({
-      attributeKey: z.string(),
-      missingCount: z.number().int().min(0),
-      inactiveCount: z.number().int().min(0),
+      attributeKey: z.enum(ROOM_ATTRIBUTE_KEYS),
+      missingCount: nonNegativeInt,
+      inactiveCount: nonNegativeInt,
     }),
   ),
   alerts: z.array(
     z.object({
-      kind: z.enum(['license_expiry', 'obstacle_deadline']),
+      kind: z.enum([
+        'license_expired',
+        'license_expiring',
+        'obstacle_overdue',
+        'obstacle_deadline',
+        'plan_deadline',
+      ]),
       labelAr: z.string(),
+      detailAr: z.string(),
       dueDate: z.coerce.date(),
+      // Whole days from today; negative once the date has passed.
+      daysRemaining: z.number().int(),
       relatedEntityId: z.string().optional(),
+      linkPath: z.string(),
     }),
   ),
+  // Section compliance score: (yes + 0.5 × partially) ÷ applicable items,
+  // where `na` items are not applicable and leave the denominator; null when
+  // a section has no applicable items.
   readinessSectionScores: z.array(
     z.object({
       sectionNumber: z.number().int().min(1).max(6),
+      sectionTitleAr: z.string(),
       sectionTitleEn: z.string(),
-      scorePercentage: z.number().min(0).max(100),
+      totalItems: nonNegativeInt,
+      yesCount: nonNegativeInt,
+      partiallyCount: nonNegativeInt,
+      noCount: nonNegativeInt,
+      naCount: nonNegativeInt,
+      unansweredCount: nonNegativeInt,
+      scorePercentage: completionPercentage,
     }),
   ),
 });
 export type DashboardOverview = z.infer<typeof dashboardOverviewSchema>;
+export type DashboardMatrixCell = DashboardOverview['buildingSystemMatrix'][number];
+export type DashboardAlertItem = DashboardOverview['alerts'][number];
+export type DashboardReadinessSectionScore =
+  DashboardOverview['readinessSectionScores'][number];
+export type DashboardVendorObstacleRow = DashboardOverview['obstaclesByVendor'][number];

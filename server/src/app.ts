@@ -7,8 +7,11 @@ import { env } from './config/env.js';
 import { apiNotFoundHandler, errorHandler } from './middleware/error-handler.js';
 import { auditRouter } from './routes/audit.routes.js';
 import { authRouter } from './routes/auth.routes.js';
+import { dashboardRouter } from './routes/dashboard.routes.js';
 import { filesRouter } from './routes/files.routes.js';
 import { notificationsRouter } from './routes/notifications.routes.js';
+import { usersRouter } from './routes/users.routes.js';
+import { vendorsRouter } from './routes/vendors.routes.js';
 import { computeUploadUsage } from './services/storage-usage.js';
 
 // CORS (research §3): only the explicit CLIENT_URL, localhost in dev, and —
@@ -51,6 +54,9 @@ export function createApp(): Express {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/users', usersRouter);
+  app.use('/api/vendors', vendorsRouter);
+  app.use('/api/dashboard', dashboardRouter);
   app.use('/api/audit', auditRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/files', filesRouter);

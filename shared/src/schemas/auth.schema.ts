@@ -59,3 +59,112 @@ export const vendorSchema = z.object({
   userModifiedAt: z.coerce.date().nullable().optional(),
 });
 export type Vendor = z.infer<typeof vendorSchema>;
+
+// Admin staff management (contracts/rest-api.md §1): creation always starts
+// from an admin-set temporary password, so the account is born with
+// mustChangePassword=true server-side (FR-001 forced first-login change).
+export const createUserSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  username: z.string().trim().toLowerCase().min(3),
+  password: z.string().min(8),
+  fullNameAr: z.string().trim().min(1),
+  titleAr: z.string().trim().default(''),
+  role: userRoleSchema,
+  phone: z.string().trim().optional(),
+});
+export type CreateUserRequest = z.infer<typeof createUserSchema>;
+
+// PATCH is deliberately narrow: identity fields (email, username) and the
+// password are never editable through this contract.
+export const updateUserSchema = z
+  .object({
+    fullNameAr: z.string().trim().min(1).optional(),
+    titleAr: z.string().trim().optional(),
+    role: userRoleSchema.optional(),
+    phone: z.string().trim().nullable().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateUserRequest = z.infer<typeof updateUserSchema>;
+
+// Contractor directory writes (contracts/rest-api.md §1). Contact fields are
+// legitimately empty for seeded directory records, so email accepts ''.
+const optionalEmail = z
+  .string()
+  .trim()
+  .email()
+  .or(z.literal(''));
+
+export const createVendorSchema = z.object({
+  code: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  assignedSystemCodes: z.array(z.string().trim().min(1)).default([]),
+  contactEngineerName: z.string().trim().default(''),
+  phone: z.string().trim().default(''),
+  email: optionalEmail.default(''),
+  contractReference: z.string().trim().optional(),
+  isActive: z.boolean().default(true),
+});
+export type CreateVendorRequest = z.infer<typeof createVendorSchema>;
+
+// The vendor `code` is the stable directory key the seed upserts by, so it is
+// not editable through the API.
+export const updateVendorSchema = createVendorSchema
+  .omit({ code: true })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'يجب إرسال حقل واحد على الأقل للتعديل',
+  });
+export type UpdateVendorRequest = z.infer<typeof updateVendorSchema>;
+
+// Directory read models (contracts/rest-api.md §1): the list carries linked
+// counts; the detail carries the linked records themselves.
+export interface VendorLinkedCounts {
+  equipmentCount: number;
+  handoverPointCount: number;
+  openObstacleCount: number;
+  closedObstacleCount: number;
+}
+
+export type VendorListItem = Vendor & VendorLinkedCounts;
+
+export interface VendorEquipmentLink {
+  id: string;
+  itemCode: string;
+  description: string;
+  quantity: number;
+  status: string;
+  buildingId: string;
+}
+
+export interface VendorPointLink {
+  id: string;
+  code: string;
+  titleAr: string;
+  status: string;
+  buildingId: string;
+  systemId: string;
+}
+
+export interface VendorObstacleLink {
+  id: string;
+  code: string;
+  categoryAr: string;
+  descriptionAr: string;
+  severity: string;
+  status: string;
+  isOverdue: boolean;
+  targetDeadline: string;
+  buildingId: string;
+  systemId: string;
+}
+
+export interface VendorDetail extends Vendor {
+  counts: VendorLinkedCounts;
+  equipment: VendorEquipmentLink[];
+  handoverPoints: VendorPointLink[];
+  openObstacles: VendorObstacleLink[];
+  closedObstacles: VendorObstacleLink[];
+}

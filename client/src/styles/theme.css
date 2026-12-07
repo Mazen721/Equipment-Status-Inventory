@@ -339,3 +339,40 @@ textarea {
     display: none;
   }
 }
+
+/* DESIGN.md §10.2 — progress matrix: full table ≥1024px; below that the
+   matrix becomes one stacked card per building (never a squished table,
+   never page-level horizontal scroll). */
+.matrix-table-wrap {
+  display: none;
+}
+.matrix-cards-wrap {
+  display: block;
+}
+@media (min-width: 1024px) {
+  .matrix-table-wrap {
+    display: block;
+  }
+  .matrix-cards-wrap {
+    display: none;
+  }
+}
+
+/* DESIGN.md §10.9 — loading skeletons shimmer in the shape of the real
+   layout; a bare text spinner page is never acceptable. */
+@keyframes skeleton-pulse {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.skeleton-block {
+  background: #e2e8f0;
+  border-radius: 10px;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}

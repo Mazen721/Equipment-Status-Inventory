@@ -5,7 +5,10 @@ import AppShell from './components/shell/AppShell.js';
 import type { ShellNavItem } from './components/shell/DesktopHeader.js';
 import type { DockItem } from './components/shell/MobileDock.js';
 import { AuthProvider, useAuth } from './lib/auth-context.js';
+import { userInitials } from './lib/user-initials.js';
+import DashboardPage from './pages/DashboardPage.js';
 import LoginPage from './pages/LoginPage.js';
+import VendorsAndUsersPage from './pages/VendorsAndUsersPage.js';
 
 // DESIGN.md §7.1 suggested navigation.
 const NAV_ITEMS: readonly ShellNavItem[] = [
@@ -29,14 +32,6 @@ const DOCK_ITEMS: readonly DockItem[] = [
   { key: '/more', labelAr: 'المزيد', icon: MoreHorizontal },
 ];
 
-function userInitials(fullNameAr: string): string {
-  const parts = fullNameAr.trim().split(/\s+/).filter((part) => part.length > 0);
-  if (parts.length === 0) return 'م';
-  const first = parts[0]?.charAt(0) ?? 'م';
-  const last = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? '') : '';
-  return `${first}${last}`;
-}
-
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isRestoring } = useAuth();
   const location = useLocation();
@@ -56,12 +51,74 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+const EXTRA_TITLES: Record<string, string> = {
+  '/vendors': 'المقاولون وفريق العمل',
+  '/more': 'المزيد',
+};
+
+function MoreMenu({ onNavigate, onLogout }: { onNavigate: (key: string) => void; onLogout: () => void }) {
+  const entries = [
+    ...NAV_ITEMS,
+    { key: '/vendors', labelAr: 'المقاولون وفريق العمل' },
+  ];
+  return (
+    <div className="card" style={{ marginTop: '20px' }}>
+      <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', marginBottom: '12px' }}>
+        المزيد
+      </h1>
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
+        {entries.map((entry) => (
+          <button
+            key={entry.key}
+            type="button"
+            onClick={() => onNavigate(entry.key)}
+            style={{
+              textAlign: 'start',
+              padding: '13px 4px',
+              background: 'transparent',
+              border: 'none',
+              borderBottom: '1px solid var(--color-border)',
+              fontFamily: 'inherit',
+              fontSize: '15px',
+              fontWeight: 600,
+              color: 'var(--color-text-primary)',
+              cursor: 'pointer',
+              minHeight: '44px',
+            }}
+          >
+            {entry.labelAr}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={onLogout}
+          style={{
+            textAlign: 'start',
+            padding: '13px 4px',
+            background: 'transparent',
+            border: 'none',
+            fontFamily: 'inherit',
+            fontSize: '15px',
+            fontWeight: 600,
+            color: 'var(--color-danger-fg)',
+            cursor: 'pointer',
+            minHeight: '44px',
+          }}
+        >
+          تسجيل الخروج
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ShellLayout() {
-  const { user, unreadCount, logout } = useAuth();
+  const { user, unreadCount, logout, refreshUnreadCount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const activeItem = NAV_ITEMS.find((item) => item.key === location.pathname);
   if (user == null) return null;
+  const handleLogout = () => void logout().then(() => navigate('/login'));
   return (
     <AppShell
       navItems={NAV_ITEMS}
@@ -70,22 +127,32 @@ function ShellLayout() {
       dockItems={DOCK_ITEMS}
       activeDockKey={location.pathname}
       onDockNavigate={(key) => navigate(key)}
-      screenTitleAr={activeItem?.labelAr ?? 'الرئيسية'}
+      screenTitleAr={activeItem?.labelAr ?? EXTRA_TITLES[location.pathname] ?? 'الرئيسية'}
       userName={user.fullNameAr}
       userInitials={userInitials(user.fullNameAr)}
       unreadCount={unreadCount}
+      onNotificationsChanged={() => void refreshUnreadCount()}
+      onLogout={handleLogout}
     >
-      <div className="card" style={{ marginTop: '20px' }}>
-        <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', marginBottom: '8px' }}>
-          {activeItem?.labelAr ?? 'الرئيسية'}
-        </h1>
-        <p style={{ color: 'var(--color-text-secondary)', margin: '0 0 16px' }}>
-          تُبنى شاشات هذه الوحدة في المراحل التالية من خطة التنفيذ.
-        </p>
-        <button type="button" className="btn btn-secondary" onClick={() => void logout().then(() => navigate('/login'))}>
-          تسجيل الخروج
-        </button>
-      </div>
+      {location.pathname === '/' ? (
+        <DashboardPage />
+      ) : location.pathname === '/vendors' ? (
+        <VendorsAndUsersPage />
+      ) : location.pathname === '/more' ? (
+        <MoreMenu onNavigate={(key) => navigate(key)} onLogout={handleLogout} />
+      ) : (
+        <div className="card" style={{ marginTop: '20px' }}>
+          <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', marginBottom: '8px' }}>
+            {activeItem?.labelAr ?? 'الرئيسية'}
+          </h1>
+          <p style={{ color: 'var(--color-text-secondary)', margin: '0 0 16px' }}>
+            تُبنى شاشات هذه الوحدة في المراحل التالية من خطة التنفيذ.
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={handleLogout}>
+            تسجيل الخروج
+          </button>
+        </div>
+      )}
     </AppShell>
   );
 }
