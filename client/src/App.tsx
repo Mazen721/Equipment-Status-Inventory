@@ -10,6 +10,7 @@ import BuildingsAndSpacesPage from './pages/BuildingsAndSpacesPage.js';
 import DashboardPage from './pages/DashboardPage.js';
 import MapsAndDocumentsPage from './pages/MapsAndDocumentsPage.js';
 import SpaceDetailPage from './pages/SpaceDetailPage.js';
+import SystemsAndEquipmentPage from './pages/SystemsAndEquipmentPage.js';
 import LoginPage from './pages/LoginPage.js';
 import VendorsAndUsersPage from './pages/VendorsAndUsersPage.js';
 
@@ -152,6 +153,10 @@ function ShellLayout() {
         <BuildingsAndSpacesPage />
       ) : location.pathname === '/maps' ? (
         <MapsAndDocumentsPage />
+      ) : location.pathname === '/systems' ? (
+        <SystemsAndEquipmentPage initialTab="systems" />
+      ) : location.pathname === '/equipment' ? (
+        <SystemsAndEquipmentPage initialTab="equipment" />
       ) : location.pathname === '/vendors' ? (
         <VendorsAndUsersPage />
       ) : location.pathname === '/more' ? (

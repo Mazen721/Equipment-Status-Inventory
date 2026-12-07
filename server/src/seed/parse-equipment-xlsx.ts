@@ -45,7 +45,7 @@ export interface ParsedEquipmentResult {
   warnings: string[];
 }
 
-const DC_SYSTEM_KEYS: Record<string, { systemKey: string; nameAr: string }> = {
+export const DC_SYSTEM_KEYS: Record<string, { systemKey: string; nameAr: string }> = {
   'Internet Connectivity': { systemKey: 'internet_connectivity', nameAr: 'الاتصال بالإنترنت' },
   'Precision Cooling (DC AC Units)': { systemKey: 'precision_cooling', nameAr: 'التبريد الدقيق (وحدات تكييف مركز البيانات)' },
   'Fire Detection & Suppression': { systemKey: 'fire_suppression', nameAr: 'كشف وإخماد الحريق' },
@@ -56,7 +56,7 @@ const DC_SYSTEM_KEYS: Record<string, { systemKey: string; nameAr: string }> = {
 };
 
 // research §4.5 explicit row-by-row assignment for all 33 Section B rows.
-const SECTION_B_ROW_META: Record<
+export const SECTION_B_ROW_META: Record<
   number,
   { slug: string; category: MohesrEquipmentCategory; systemCode: string }
 > = {
@@ -95,10 +95,10 @@ const SECTION_B_ROW_META: Record<
   48: { slug: 'access-cable-outlet', category: 'passive_infrastructure', systemCode: 'CABLING_DUCTS' },
 };
 
-const PLACEHOLDER_RESPONSIBLE_PARTY = 'اسم الجهة او المقاول';
+export const PLACEHOLDER_RESPONSIBLE_PARTY = 'اسم الجهة او المقاول';
 const PLACEHOLDER_EXPECTED_DATE = '00-00-2026';
 
-const SECTION_B_STATUS_VOCABULARY: Record<string, EquipmentStatus> = {
+export const SECTION_B_STATUS_VOCABULARY: Record<string, EquipmentStatus> = {
   delivered: 'delivered_not_approved',
   'not delivered': 'not_delivered',
   'delivered but not installed': 'delivered_not_installed',
@@ -108,19 +108,19 @@ const SECTION_B_STATUS_VOCABULARY: Record<string, EquipmentStatus> = {
   'يعمل': 'operating',
 };
 
-function normalizeCellText(value: ExcelJS.CellValue): string {
+export function normalizeCellText(value: ExcelJS.CellValue): string {
   if (value == null) return '';
   if (value instanceof Date) return '';
   if (typeof value === 'object') return '';
   return String(value).normalize('NFKC').replace(/\s+/g, ' ').trim();
 }
 
-function cellTextByLetter(row: ExcelJS.Row, columnLetter: string): string {
+export function cellTextByLetter(row: ExcelJS.Row, columnLetter: string): string {
   return normalizeCellText(row.getCell(columnLetter).value);
 }
 
 /** Excel serial 44727 → 2022-06-15; '15-06-2022' strings; Date cells. */
-function parseWorkbookDate(value: ExcelJS.CellValue): Date | null {
+export function parseWorkbookDate(value: ExcelJS.CellValue): Date | null {
   if (value == null) return null;
   if (value instanceof Date) return value;
   if (typeof value === 'number') {
@@ -136,90 +136,117 @@ function parseWorkbookDate(value: ExcelJS.CellValue): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+/** One Section A row (5–11); null when the system name is not canonical. */
+export function parseDcReadinessRow(row: ExcelJS.Row): ParsedDcReadinessItem | null {
+  const nameEn = cellTextByLetter(row, 'A') || cellTextByLetter(row, 'B');
+  const meta = DC_SYSTEM_KEYS[nameEn];
+  if (meta == null) return null;
+  const rawStatus = cellTextByLetter(row, 'D');
+  const status: EquipmentStatus =
+    rawStatus === 'Connected' || rawStatus === 'Installed'
+      ? 'operating'
+      : rawStatus === 'Partially Installed'
+        ? 'partially_operating'
+        : 'not_delivered';
+  const responsibleRaw = cellTextByLetter(row, 'G');
+  const expectedRaw = cellTextByLetter(row, 'H');
+  const notesFlagBlocker = false;
+  return {
+    systemKey: meta.systemKey,
+    nameEn,
+    nameAr: meta.nameAr,
+    description: cellTextByLetter(row, 'C'),
+    status,
+    rawSourceStatus: rawStatus === '' ? undefined : rawStatus,
+    hasIssue: computeDcHasIssue(status, notesFlagBlocker),
+    notesFlagBlocker,
+    // The placeholder header text is NOT a vendor (research §4.5 guard).
+    responsibleVendorCode:
+      responsibleRaw === '' || responsibleRaw === PLACEHOLDER_RESPONSIBLE_PARTY
+        ? null
+        : responsibleRaw.toUpperCase(),
+    expectedDate: expectedRaw === PLACEHOLDER_EXPECTED_DATE ? null : parseWorkbookDate(row.getCell('H').value),
+    rawExpectedDateNote: expectedRaw === '' ? undefined : expectedRaw,
+    notes: cellTextByLetter(row, 'I'),
+  };
+}
+
 function parseSectionA(worksheet: ExcelJS.Worksheet, warnings: string[]): ParsedDcReadinessItem[] {
   const items: ParsedDcReadinessItem[] = [];
   for (let rowNumber = 5; rowNumber <= 11; rowNumber += 1) {
     const row = worksheet.getRow(rowNumber);
-    const nameEn = cellTextByLetter(row, 'A') || cellTextByLetter(row, 'B');
-    const meta = DC_SYSTEM_KEYS[nameEn];
-    if (meta == null) {
+    const parsed = parseDcReadinessRow(row);
+    if (parsed == null) {
+      const nameEn = cellTextByLetter(row, 'A') || cellTextByLetter(row, 'B');
       warnings.push(`Section A الصف ${rowNumber}: نظام غير معروف "${nameEn}" — تم تخطيه`);
       continue;
     }
-    const rawStatus = cellTextByLetter(row, 'D');
-    const status: EquipmentStatus =
-      rawStatus === 'Connected' || rawStatus === 'Installed'
-        ? 'operating'
-        : rawStatus === 'Partially Installed'
-          ? 'partially_operating'
-          : 'not_delivered';
-    const responsibleRaw = cellTextByLetter(row, 'G');
-    const expectedRaw = cellTextByLetter(row, 'H');
-    const notesFlagBlocker = false;
-    items.push({
-      systemKey: meta.systemKey,
-      nameEn,
-      nameAr: meta.nameAr,
-      description: cellTextByLetter(row, 'C'),
-      status,
-      rawSourceStatus: rawStatus === '' ? undefined : rawStatus,
-      hasIssue: computeDcHasIssue(status, notesFlagBlocker),
-      notesFlagBlocker,
-      // The placeholder header text is NOT a vendor (research §4.5 guard).
-      responsibleVendorCode:
-        responsibleRaw === '' || responsibleRaw === PLACEHOLDER_RESPONSIBLE_PARTY
-          ? null
-          : responsibleRaw.toUpperCase(),
-      expectedDate: expectedRaw === PLACEHOLDER_EXPECTED_DATE ? null : parseWorkbookDate(row.getCell('H').value),
-      rawExpectedDateNote: expectedRaw === '' ? undefined : expectedRaw,
-      notes: cellTextByLetter(row, 'I'),
-    });
+    items.push(parsed);
   }
   return items;
+}
+
+/**
+ * One Section B row (16–48). Throws an Arabic error on any row-shape
+ * violation (research §4.5 loud validation); the seed lets it fail the run,
+ * the importer catches it per row and reports it in rowErrors.
+ */
+export function parseSectionBRow(
+  row: ExcelJS.Row,
+  rowNumber: number,
+  sequenceByBuilding: Record<string, number>,
+): ParsedEquipmentItem {
+  const meta = SECTION_B_ROW_META[rowNumber];
+  if (meta == null) {
+    throw new Error(`صف الأجهزة ${rowNumber} خارج نطاق الصفوف المعتمدة (16–48)`);
+  }
+  const buildingLabel = cellTextByLetter(row, 'B');
+  const buildingCode = buildingLabel === 'Data Center' ? 'DC' : 'B';
+  const description = cellTextByLetter(row, 'C');
+  const quantityValue = row.getCell('E').value;
+  const quantity = typeof quantityValue === 'number' ? quantityValue : Number(quantityValue);
+  const rawStatus = cellTextByLetter(row, 'F');
+  const status = SECTION_B_STATUS_VOCABULARY[rawStatus.toLowerCase()];
+  if (description === '' || !Number.isInteger(quantity) || quantity < 1 || status == null) {
+    throw new Error(
+      `صف الأجهزة ${rowNumber} غير مكتمل الشكل: الوصف="${description}" الكمية="${String(quantityValue)}" الحالة="${rawStatus}"`,
+    );
+  }
+  sequenceByBuilding[buildingCode] = (sequenceByBuilding[buildingCode] ?? 0) + 1;
+  const expectedRaw = cellTextByLetter(row, 'H');
+  const responsibleRaw = cellTextByLetter(row, 'G');
+  const explicitItemCode = cellTextByLetter(row, 'A');
+  return {
+    seedKey: `${buildingCode}:${meta.slug}:r${rowNumber}`,
+    itemCode:
+      explicitItemCode !== ''
+        ? explicitItemCode
+        : `EQ-${buildingCode}-${String(sequenceByBuilding[buildingCode]).padStart(3, '0')}`,
+    mohesrCategory: meta.category,
+    buildingCode,
+    systemCode: meta.systemCode,
+    description,
+    quantity,
+    rackTotalU: rowNumber === 16 ? 42 : undefined,
+    proposedDeliveryDate: parseWorkbookDate(row.getCell('D').value),
+    currentExpectedDate:
+      expectedRaw === PLACEHOLDER_EXPECTED_DATE ? null : parseWorkbookDate(row.getCell('H').value),
+    status,
+    rawSourceStatus: rawStatus,
+    responsibleVendorCode:
+      responsibleRaw === '' || responsibleRaw === PLACEHOLDER_RESPONSIBLE_PARTY
+        ? null
+        : responsibleRaw.toUpperCase(),
+    notes: cellTextByLetter(row, 'I'),
+    sourceRowNumber: rowNumber,
+  };
 }
 
 function parseSectionB(worksheet: ExcelJS.Worksheet): ParsedEquipmentItem[] {
   const items: ParsedEquipmentItem[] = [];
   const sequenceByBuilding: Record<string, number> = {};
   for (let rowNumber = 16; rowNumber <= 48; rowNumber += 1) {
-    const meta = SECTION_B_ROW_META[rowNumber];
-    if (meta == null) continue;
-    const row = worksheet.getRow(rowNumber);
-    const buildingLabel = cellTextByLetter(row, 'B');
-    const buildingCode = buildingLabel === 'Data Center' ? 'DC' : 'B';
-    const description = cellTextByLetter(row, 'C');
-    const quantityValue = row.getCell('E').value;
-    const quantity = typeof quantityValue === 'number' ? quantityValue : Number(quantityValue);
-    const rawStatus = cellTextByLetter(row, 'F');
-    const status = SECTION_B_STATUS_VOCABULARY[rawStatus.toLowerCase()];
-    // Loud row-shape validation (research §4.5): a malformed canonical row
-    // fails the seed instead of silently defaulting.
-    if (description === '' || !Number.isInteger(quantity) || quantity < 1 || status == null) {
-      throw new Error(
-        `صف الأجهزة ${rowNumber} غير مكتمل الشكل: الوصف="${description}" الكمية="${String(quantityValue)}" الحالة="${rawStatus}"`,
-      );
-    }
-    sequenceByBuilding[buildingCode] = (sequenceByBuilding[buildingCode] ?? 0) + 1;
-    const expectedRaw = cellTextByLetter(row, 'H');
-    const responsibleRaw = cellTextByLetter(row, 'G');
-    items.push({
-      seedKey: `${buildingCode}:${meta.slug}:r${rowNumber}`,
-      itemCode: `EQ-${buildingCode}-${String(sequenceByBuilding[buildingCode]).padStart(3, '0')}`,
-      mohesrCategory: meta.category,
-      buildingCode,
-      systemCode: meta.systemCode,
-      description,
-      quantity,
-      rackTotalU: rowNumber === 16 ? 42 : undefined,
-      proposedDeliveryDate: parseWorkbookDate(row.getCell('D').value),
-      currentExpectedDate:
-        expectedRaw === PLACEHOLDER_EXPECTED_DATE ? null : parseWorkbookDate(row.getCell('H').value),
-      status,
-      rawSourceStatus: rawStatus,
-      responsibleVendorCode: responsibleRaw === '' ? null : responsibleRaw.toUpperCase(),
-      notes: cellTextByLetter(row, 'I'),
-      sourceRowNumber: rowNumber,
-    });
+    items.push(parseSectionBRow(worksheet.getRow(rowNumber), rowNumber, sequenceByBuilding));
   }
   return items;
 }
@@ -239,4 +266,9 @@ export async function parseEquipmentWorkbook(
     equipmentItems: parseSectionB(worksheet),
     warnings,
   };
+}
+
+/** The worksheet the seed and the importer both read (same official layout). */
+export function equipmentWorksheetOf(workbook: ExcelJS.Workbook): ExcelJS.Worksheet | null {
+  return workbook.getWorksheet('Equipment Data') ?? workbook.worksheets[0] ?? null;
 }

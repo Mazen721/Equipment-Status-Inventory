@@ -1,0 +1,98 @@
+import {
+  EQUIPMENT_STATUSES,
+  MOHESR_EQUIPMENT_CATEGORIES,
+  type EquipmentStatus,
+  type EquipmentSummary,
+  type EquipmentSummaryMode,
+  type MohesrEquipmentCategory,
+} from 'shared';
+import { DcReadinessItemModel, computeDcHasIssue } from '../models/dc-readiness-item.model.js';
+import {
+  EquipmentItemModel,
+  computeIsLicenseExpired,
+} from '../models/equipment-item.model.js';
+import { ReadinessAssessmentModel } from '../models/readiness-assessment.model.js';
+
+const DAY_MS = 86_400_000;
+const EXPIRY_ALERT_WINDOW_DAYS = 30;
+
+function emptyStatusCounts(): Record<EquipmentStatus, number> {
+  return Object.fromEntries(EQUIPMENT_STATUSES.map((status) => [status, 0])) as Record<
+    EquipmentStatus,
+    number
+  >;
+}
+
+function startOfTodayUtc(): Date {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  return today;
+}
+
+// Real-time Category × Status Summary (FR-014): the matrix aggregates ONLY
+// the 5 stored operational statuses over non-archived items; expired
+// licences are a separate overlay number, never a sixth status column.
+export async function loadEquipmentSummary(mode: EquipmentSummaryMode): Promise<EquipmentSummary> {
+  const [items, dcItems, assessment] = await Promise.all([
+    EquipmentItemModel.find({ isArchived: false }).lean(),
+    DcReadinessItemModel.find().lean(),
+    ReadinessAssessmentModel.findOne().lean(),
+  ]);
+
+  const matrix = Object.fromEntries(
+    MOHESR_EQUIPMENT_CATEGORIES.map((category) => [category, emptyStatusCounts()]),
+  ) as Record<MohesrEquipmentCategory, Record<EquipmentStatus, number>>;
+  const categoryTotals = Object.fromEntries(
+    MOHESR_EQUIPMENT_CATEGORIES.map((category) => [category, 0]),
+  ) as Record<MohesrEquipmentCategory, number>;
+  const statusTotals = emptyStatusCounts();
+  let expiredLicensesOverlay = 0;
+
+  const today = startOfTodayUtc();
+  const alertHorizon = today.getTime() + EXPIRY_ALERT_WINDOW_DAYS * DAY_MS;
+  const expiringLicenses: EquipmentSummary['expiringLicenses'] = [];
+
+  for (const item of items) {
+    const weight = mode === 'units' ? item.quantity : 1;
+    matrix[item.mohesrCategory][item.status] += weight;
+    categoryTotals[item.mohesrCategory] += weight;
+    statusTotals[item.status] += weight;
+    if (computeIsLicenseExpired(item.warrantyOrLicenseExpiry)) {
+      expiredLicensesOverlay += weight;
+    }
+    const expiry = item.warrantyOrLicenseExpiry;
+    if (expiry != null && expiry.getTime() >= today.getTime() && expiry.getTime() <= alertHorizon) {
+      expiringLicenses.push({
+        id: item._id.toString(),
+        itemCode: item.itemCode,
+        description: item.description,
+        warrantyOrLicenseExpiry: expiry.toISOString(),
+        daysRemaining: Math.ceil((expiry.getTime() - today.getTime()) / DAY_MS),
+      });
+    }
+  }
+  expiringLicenses.sort((a, b) => a.daysRemaining - b.daysRemaining);
+
+  const issuesCount = dcItems.filter((item) =>
+    computeDcHasIssue(item.status, item.notesFlagBlocker),
+  ).length;
+
+  return {
+    mode,
+    matrix,
+    categoryTotals,
+    statusTotals,
+    grandTotal: Object.values(statusTotals).reduce((sum, value) => sum + value, 0),
+    expiredLicensesOverlay,
+    sectionA: { totalSystems: dcItems.length, issuesCount },
+    universityProfile:
+      assessment == null
+        ? null
+        : {
+            universityName: assessment.universityInfo.universityName,
+            universityType: assessment.universityInfo.universityType,
+            assessmentDate: assessment.universityInfo.assessmentDate,
+          },
+    expiringLicenses,
+  };
+}

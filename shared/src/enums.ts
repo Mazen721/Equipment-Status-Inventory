@@ -169,12 +169,29 @@ export const MOHESR_EQUIPMENT_CATEGORY_LABELS_EN: Record<MohesrEquipmentCategory
   other: 'Other',
 };
 
+export const MOHESR_EQUIPMENT_CATEGORY_LABELS_AR: Record<MohesrEquipmentCategory, string> = {
+  dc_civil_electro: 'مركز البيانات — أعمال مدنية وكهروميكانيكية',
+  passive_infrastructure: 'البنية التحتية السلبية',
+  active_equipment: 'المعدات النشطة',
+  it_devices: 'أجهزة تقنية المعلومات',
+  av_security: 'الصوتيات والمرئيات وأنظمة الأمن',
+  licenses_certificates: 'التراخيص والشهادات',
+  dc_preparation: 'تجهيز مركز البيانات (تكييف / طاقة / حريق)',
+  other: 'أخرى',
+};
+
 export const SYSTEM_DOMAIN_GROUPS = [
   'low_current',
   'ict_infrastructure',
   'digital_systems_licenses',
 ] as const;
 export type SystemDomainGroup = (typeof SYSTEM_DOMAIN_GROUPS)[number];
+
+export const SYSTEM_DOMAIN_GROUP_LABELS_AR: Record<SystemDomainGroup, string> = {
+  low_current: 'أنظمة التيار الخفيف',
+  ict_infrastructure: 'البنية التحتية لتقنية المعلومات والاتصالات',
+  digital_systems_licenses: 'الأنظمة الرقمية الأساسية والتراخيص',
+};
 
 export const READINESS_SUB_TABLE_CODES = [
   '1.A',
