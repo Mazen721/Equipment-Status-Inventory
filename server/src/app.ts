@@ -10,7 +10,9 @@ import { buildingsRouter } from './routes/buildings.routes.js';
 import { spacesRouter } from './routes/spaces.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
+import { documentsRouter } from './routes/documents.routes.js';
 import { filesRouter } from './routes/files.routes.js';
+import { floorPlansRouter } from './routes/floor-plans.routes.js';
 import { notificationsRouter } from './routes/notifications.routes.js';
 import { usersRouter } from './routes/users.routes.js';
 import { vendorsRouter } from './routes/vendors.routes.js';
@@ -60,6 +62,8 @@ export function createApp(): Express {
   app.use('/api/vendors', vendorsRouter);
   app.use('/api/buildings', buildingsRouter);
   app.use('/api/spaces', spacesRouter);
+  app.use('/api/floor-plans', floorPlansRouter);
+  app.use('/api/documents', documentsRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/audit', auditRouter);
   app.use('/api/notifications', notificationsRouter);

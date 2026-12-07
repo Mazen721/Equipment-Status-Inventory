@@ -25,12 +25,25 @@ async function isCallerAuthorizedForFile(
   }
   switch (storedFile.linkedEntityType) {
     case 'floor_plan': {
-      const plan = await FloorPlanModel.findOne({ fileId: storedFile.fileId }).lean();
+      // Every version of a plan stays downloadable while the plan exists —
+      // the current fileId alone would orphan v1 after a v2 upload.
+      if (storedFile.linkedEntityId != null) {
+        return (await FloorPlanModel.exists({ _id: storedFile.linkedEntityId })) != null;
+      }
+      const plan = await FloorPlanModel.findOne({
+        $or: [{ fileId: storedFile.fileId }, { 'versions.fileId': storedFile.fileId }],
+      }).lean();
       return plan != null;
     }
     case 'engineering_doc': {
+      if (storedFile.linkedEntityId != null) {
+        return (await EngineeringDocumentModel.exists({ _id: storedFile.linkedEntityId })) != null;
+      }
       const document = await EngineeringDocumentModel.findOne({
-        currentFileId: storedFile.fileId,
+        $or: [
+          { currentFileId: storedFile.fileId },
+          { 'versions.fileId': storedFile.fileId },
+        ],
       }).lean();
       return document != null;
     }

@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import {
+  EQUIPMENT_STATUSES,
   FLOOR_LEVELS,
   ROOM_ATTRIBUTE_KEYS,
   ROOM_ATTRIBUTE_STATES,
   SPACE_TYPES,
+  type EquipmentStatus,
   type FloorLevel,
   type InspectionStatus,
   type RoomAttributeKey,
+  type SpaceType,
 } from '../enums.js';
 import type { AuditEntry } from './reports.schema.js';
 
@@ -371,3 +374,102 @@ export const engineeringDocumentSchema = z.object({
   ...provenanceFields,
 });
 export type EngineeringDocument = z.infer<typeof engineeringDocumentSchema>;
+
+// ---------------------------------------------------------------------------
+// Floor Plans & Documents Hub read/write models (contracts/rest-api.md §2,
+// Phase 5). Version views enrich the stored version rows with the original
+// file name and size resolved from the StoredFile registry so the hub can
+// label downloads without a second request per version.
+// ---------------------------------------------------------------------------
+
+export interface FloorPlanVersionView {
+  version: number;
+  fileId: string;
+  originalName: string;
+  sizeBytes: number;
+  uploadedById: string;
+  uploadedAt: Date;
+  notes?: string;
+}
+
+export type FloorPlanView = Omit<FloorPlan, 'versions'> & {
+  versions: FloorPlanVersionView[];
+};
+
+// One anchored pin on a plan page. Coordinates are percentages of THAT
+// page's own normalized dimensions (research §6) and survive plan revisions
+// unchanged (Clarification 3) because they live on the linked entities and
+// on the plan's customMarkers — never on the plan file itself.
+export type PlanMarker = (
+  | {
+      kind: 'space';
+      id: string;
+      code: string;
+      nameAr: string;
+      spaceType: SpaceType;
+    }
+  | {
+      kind: 'equipment';
+      id: string;
+      itemCode: string;
+      description: string;
+      status: EquipmentStatus;
+      systemId: string;
+      systemShortToken: string;
+    }
+  | {
+      kind: 'handover_point';
+      id: string;
+      code: string;
+      titleAr: string;
+      status: InspectionStatus;
+      systemId: string;
+      systemShortToken: string;
+      activeObstacleCount: number;
+    }
+  | { kind: 'custom'; markerId: string; labelAr: string }
+) & { pageNumber: number; xPercent: number; yPercent: number };
+
+export type FloorPlanDetail = FloorPlanView & { markers: PlanMarker[] };
+
+export const planMarkerUpdateSchema = z.object({
+  kind: z.enum(['space', 'equipment', 'handover_point', 'custom']),
+  // Entity ObjectId for space/equipment/handover_point; the custom marker's
+  // markerId for kind 'custom'.
+  id: z.string().min(1),
+  pageNumber: z.number().int().min(1),
+  xPercent: z.number().min(0).max(100),
+  yPercent: z.number().min(0).max(100),
+});
+export type PlanMarkerUpdate = z.infer<typeof planMarkerUpdateSchema>;
+
+export const updatePlanMarkersSchema = z.object({
+  updates: z.array(planMarkerUpdateSchema).min(1).max(200),
+});
+export type UpdatePlanMarkersRequest = z.infer<typeof updatePlanMarkersSchema>;
+
+export const createCustomMarkerSchema = z.object({
+  labelAr: z.string().trim().min(1),
+  pageNumber: z.number().int().min(1),
+  xPercent: z.number().min(0).max(100),
+  yPercent: z.number().min(0).max(100),
+});
+export type CreateCustomMarkerRequest = z.infer<typeof createCustomMarkerSchema>;
+
+export interface EngineeringDocumentVersionView {
+  version: number;
+  fileId: string;
+  originalName: string;
+  sizeBytes: number;
+  uploadedById: string;
+  uploadedAt: Date;
+  changeNote?: string;
+}
+
+export type EngineeringDocumentView = Omit<EngineeringDocument, 'versions'> & {
+  versions: EngineeringDocumentVersionView[];
+  buildingNameAr?: string;
+  systemNameAr?: string;
+  systemShortToken?: string;
+  vendorNameAr?: string;
+};

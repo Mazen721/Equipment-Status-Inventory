@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import type { NextFunction, Request, Response } from 'express';
 import { fileTypeFromBuffer } from 'file-type';
 import multer from 'multer';
 import { ulid } from 'ulid';
@@ -42,6 +43,29 @@ export function createUploadMiddleware(maxBytes: number): multer.Multer {
 export const documentUpload = createUploadMiddleware(DOCUMENT_UPLOAD_MAX_BYTES);
 export const photoUpload = createUploadMiddleware(PHOTO_UPLOAD_MAX_BYTES);
 
+/**
+ * Runs the document upload parser and normalizes multer failures (oversize
+ * file, unexpected field) into the standard Arabic error envelope instead of
+ * leaking a 500.
+ */
+export function handleDocumentUpload(req: Request, res: Response, next: NextFunction): void {
+  documentUpload.single('file')(req, res, (err: unknown) => {
+    if (err == null) {
+      next();
+      return;
+    }
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      next(new AppError(422, 'VALIDATION_ERROR', 'حجم الملف يتجاوز الحد الأقصى 25 ميجابايت'));
+      return;
+    }
+    next(
+      err instanceof multer.MulterError
+        ? new AppError(422, 'VALIDATION_ERROR', 'تعذر استقبال الملف المرفوع')
+        : err,
+    );
+  });
+}
+
 const EXTENSION_BY_MIME: Record<string, string> = {
   'image/png': '.png',
   'image/jpeg': '.jpg',
@@ -79,6 +103,8 @@ export interface PersistUploadedFileInput {
   originalName: string;
   uploadedById: string;
   category: StoredFileCategory;
+  /** When set, the sniffed real type must be in this list (per-endpoint rule). */
+  allowedMimeTypes?: readonly string[];
   clientPhotoId?: string;
   clientOperationId?: string;
   linkedEntityType?: StoredFileLinkedEntityType | null;
@@ -101,6 +127,10 @@ export async function persistUploadedFile(
     await fs.rm(input.tempFilePath, { force: true });
     throw new AppError(422, 'VALIDATION_ERROR', 'نوع الملف غير مدعوم أو تالف');
   }
+  if (input.allowedMimeTypes != null && !input.allowedMimeTypes.includes(mimeType)) {
+    await fs.rm(input.tempFilePath, { force: true });
+    throw new AppError(422, 'VALIDATION_ERROR', 'نوع الملف غير مسموح به في هذا السياق');
+  }
   const fileId = ulid();
   const storageRelativePath = `${fileId}${EXTENSION_BY_MIME[mimeType]}`;
   await fs.rename(input.tempFilePath, path.join(env.uploadDir, storageRelativePath));
@@ -119,6 +149,12 @@ export async function persistUploadedFile(
     linkedEntityId: input.linkedEntityId ?? null,
     isOrphanCandidate: input.isOrphanCandidate ?? false,
   });
+}
+
+/** Deletes a registered StoredFile and its bytes (rollback for failed creates). */
+export async function removePersistedFile(storedFile: StoredFileDocument): Promise<void> {
+  await fs.rm(resolveStoredFilePath(storedFile), { force: true });
+  await StoredFileModel.deleteOne({ _id: storedFile._id });
 }
 
 export function resolveStoredFilePath(storedFile: StoredFileDocument): string {

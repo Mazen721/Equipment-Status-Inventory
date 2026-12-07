@@ -42,7 +42,11 @@ export interface ObstacleDocument {
   closureDurationDays: number | null;
 }
 
-const ACTIVE_OBSTACLE_STATUSES: readonly ObstacleStatus[] = ['open', 'in_progress', 'awaiting_retest'];
+export const ACTIVE_OBSTACLE_STATUSES: readonly ObstacleStatus[] = [
+  'open',
+  'in_progress',
+  'awaiting_retest',
+];
 
 export function computeObstacleIsOverdue(status: ObstacleStatus, targetDeadline: Date): boolean {
   return ACTIVE_OBSTACLE_STATUSES.includes(status) && targetDeadline.getTime() < Date.now();

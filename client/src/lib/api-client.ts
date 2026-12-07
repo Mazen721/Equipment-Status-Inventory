@@ -84,6 +84,15 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+export async function apiDelete<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${getStoredToken() ?? ''}` },
+  });
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as T;
+}
+
 /** Authenticated binary download (e.g. Excel exports) as a Blob. */
 export async function apiDownload(path: string): Promise<Blob> {
   const response = await fetch(`${API_BASE}${path}`, {

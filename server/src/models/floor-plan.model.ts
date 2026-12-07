@@ -24,6 +24,9 @@ export interface FloorPlanVersion {
 }
 
 export interface FloorPlanCustomMarker {
+  // Stable identity for nudge/delete targeting; assigned by the API on
+  // creation (seeded/legacy markers without one resolve by index).
+  markerId?: string;
   labelAr?: string;
   pageNumber: number;
   xPercent: number;
@@ -70,6 +73,7 @@ const floorPlanVersionSchema = new Schema<FloorPlanVersion>(
 
 const customMarkerSchema = new Schema<FloorPlanCustomMarker>(
   {
+    markerId: { type: String },
     labelAr: { type: String },
     pageNumber: { type: Number, required: true },
     xPercent: { type: Number, required: true },
