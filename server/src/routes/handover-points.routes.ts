@@ -18,9 +18,14 @@ import { AppError, notFoundError } from '../middleware/error-handler.js';
 import multer from 'multer';
 import { AuditEntryModel } from '../models/audit-entry.model.js';
 import { BuildingModel } from '../models/building.model.js';
+import { HandoverPlanModel } from '../models/handover-plan.model.js';
 import { HandoverPointModel, type HandoverPointDocument } from '../models/handover-point.model.js';
 import { InspectionRecordModel } from '../models/inspection-record.model.js';
-import { ACTIVE_OBSTACLE_STATUSES, ObstacleModel } from '../models/obstacle.model.js';
+import {
+  ACTIVE_OBSTACLE_STATUSES,
+  ObstacleModel,
+  type ObstacleDocument,
+} from '../models/obstacle.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
 import { importHandoverPointsWorkbook } from '../services/excel-handover-points.service.js';
@@ -106,7 +111,49 @@ handoverPointsRouter.get('/', async (req, res, next) => {
     const includeArchived = query.includeArchived && authReq.user.role === 'admin';
     if (!includeArchived) filter.isArchived = false;
     const points = await HandoverPointModel.find(filter).sort({ code: 1 });
-    const items = await Promise.all(points.map((point) => toListItem(point)));
+    const pointIds = points.map((point) => point._id);
+    const pairKeys = [
+      ...new Set(
+        points.map((point) => `${point.buildingId.toString()}:${point.systemId.toString()}`),
+      ),
+    ];
+    // Two batched lookups instead of two queries per point: all active
+    // obstacles for the page, and the approved plans covering its
+    // (building, system) pairs.
+    const [activeObstacles, lockingPlans] = await Promise.all([
+      pointIds.length === 0
+        ? Promise.resolve([] as ObstacleDocument[])
+        : ObstacleModel.find({
+            handoverPointId: { $in: pointIds },
+            status: { $in: ACTIVE_OBSTACLE_STATUSES },
+          }).sort({ reportedAt: 1 }),
+      pairKeys.length === 0
+        ? Promise.resolve([])
+        : HandoverPlanModel.find({
+            approvalStatus: 'approved',
+            $or: pairKeys.map((pair) => {
+              const [buildingId, systemId] = pair.split(':');
+              return { buildingId, systemId };
+            }),
+          })
+            .select('buildingId systemId')
+            .lean(),
+    ]);
+    const obstaclesByPoint = new Map<string, ObstacleDocument[]>();
+    for (const obstacle of activeObstacles) {
+      const pointId = obstacle.handoverPointId.toString();
+      const list = obstaclesByPoint.get(pointId);
+      if (list == null) obstaclesByPoint.set(pointId, [obstacle]);
+      else list.push(obstacle);
+    }
+    const lockedPairs = new Set(
+      lockingPlans.map((plan) => `${plan.buildingId.toString()}:${plan.systemId.toString()}`),
+    );
+    const items: HandoverPointListItem[] = points.map((point) => ({
+      ...toHandoverPointDTO(point),
+      isLocked: lockedPairs.has(`${point.buildingId.toString()}:${point.systemId.toString()}`),
+      activeObstacles: (obstaclesByPoint.get(point._id.toString()) ?? []).map(toObstacleDTO),
+    }));
     res.json({ points: items });
   } catch (err) {
     next(err);
@@ -300,17 +347,20 @@ handoverPointsRouter.post(
       if (req.file == null) {
         throw new AppError(422, 'VALIDATION_ERROR', 'يجب إرفاق ملف Excel (.xlsx) للاستيراد');
       }
-      const result = await importHandoverPointsWorkbook(req.file.buffer);
-      await runAudited(
-        async () => result,
-        () => [
+      const buffer = req.file.buffer;
+      const result = await runAudited(
+        async (session) => importHandoverPointsWorkbook(buffer, session),
+        (imported) => [
           {
             actor: actorOf(authReq),
             entityType: 'handover_point',
             entityId: 'import',
-            actionAr: `استُوردت ${result.createdCount} نقطة استلام من ملف Excel`,
+            actionAr: `استُوردت ${imported.createdCount} نقطة استلام من ملف Excel`,
             tone: 'standard',
-            newState: { createdCount: result.createdCount, rowErrorCount: result.rowErrors.length },
+            newState: {
+              createdCount: imported.createdCount,
+              rowErrorCount: imported.rowErrors.length,
+            },
           },
         ],
       );

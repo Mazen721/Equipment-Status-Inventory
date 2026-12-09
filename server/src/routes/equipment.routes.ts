@@ -361,20 +361,25 @@ equipmentRouter.post(
       if (req.file == null) {
         throw new AppError(422, 'VALIDATION_ERROR', 'يجب إرفاق ملف Excel (.xlsx) للاستيراد');
       }
-      const result = await importEquipmentWorkbook(req.file.buffer);
-      await recordAuditEntry({
-        actor: actorOf(authReq),
-        entityType: 'equipment',
-        entityId: 'campus',
-        actionAr: 'استيراد جرد الأجهزة والمعدات من ملف Excel',
-        tone: result.rowErrors.length > 0 ? 'danger' : 'success',
-        newState: {
-          createdCount: result.createdCount,
-          updatedCount: result.updatedCount,
-          skippedUserModifiedCount: result.skippedUserModifiedCount,
-          rowErrorsCount: result.rowErrors.length,
-        },
-      });
+      const buffer = req.file.buffer;
+      const result = await runAudited(
+        async (session) => importEquipmentWorkbook(buffer, session),
+        (imported) => [
+          {
+            actor: actorOf(authReq),
+            entityType: 'equipment',
+            entityId: 'campus',
+            actionAr: 'استيراد جرد الأجهزة والمعدات من ملف Excel',
+            tone: imported.rowErrors.length > 0 ? 'danger' : 'success',
+            newState: {
+              createdCount: imported.createdCount,
+              updatedCount: imported.updatedCount,
+              skippedUserModifiedCount: imported.skippedUserModifiedCount,
+              rowErrorsCount: imported.rowErrors.length,
+            },
+          },
+        ],
+      );
       res.json(result);
     } catch (err) {
       next(err);

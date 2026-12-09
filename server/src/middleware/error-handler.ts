@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { Error as MongooseError } from 'mongoose';
 import { ZodError } from 'zod';
 
 // Standardized Arabic error envelope fixed by contracts/rest-api.md:
@@ -54,6 +55,15 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof AppError) {
     sendEnvelope(res, err.status, {
       error: { code: err.code, messageAr: err.messageAr, details: err.details },
+    });
+    return;
+  }
+  // A malformed ObjectId in a `:id` route parameter is a missing-resource
+  // lookup, not an internal failure: Mongoose throws CastError before any
+  // query runs, and the API contract fixes a 404 Arabic envelope for it.
+  if (err instanceof MongooseError.CastError) {
+    sendEnvelope(res, 404, {
+      error: { code: 'NOT_FOUND', messageAr: 'العنصر المطلوب غير موجود', details: [] },
     });
     return;
   }

@@ -503,19 +503,24 @@ spacesRouter.post(
         typeof req.body?.buildingId === 'string' && req.body.buildingId !== ''
           ? req.body.buildingId
           : undefined;
-      const result = await importSpacesSurveyWorkbook(req.file.buffer, buildingId);
-      await recordAuditEntry({
-        actor: actorOf(authReq),
-        entityType: 'space',
-        entityId: buildingId ?? 'campus',
-        actionAr: 'استيراد مسح الفراغات من ملف Excel',
-        tone: result.rowErrors.length > 0 ? 'danger' : 'success',
-        newState: {
-          upsertedCount: result.upsertedCount,
-          skippedUserModifiedCount: result.skippedUserModifiedCount,
-          rowErrorsCount: result.rowErrors.length,
-        },
-      });
+      const buffer = req.file.buffer;
+      const result = await runAudited(
+        async (session) => importSpacesSurveyWorkbook(buffer, buildingId, session),
+        (imported) => [
+          {
+            actor: actorOf(authReq),
+            entityType: 'space',
+            entityId: buildingId ?? 'campus',
+            actionAr: 'استيراد مسح الفراغات من ملف Excel',
+            tone: imported.rowErrors.length > 0 ? 'danger' : 'success',
+            newState: {
+              upsertedCount: imported.upsertedCount,
+              skippedUserModifiedCount: imported.skippedUserModifiedCount,
+              rowErrorsCount: imported.rowErrors.length,
+            },
+          },
+        ],
+      );
       res.json(result);
     } catch (err) {
       next(err);

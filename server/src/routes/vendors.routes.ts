@@ -71,11 +71,58 @@ function toObstacleLink(obstacle: ObstacleDocument): VendorObstacleLink {
 
 vendorsRouter.get('/', requireAuth, requirePasswordChanged, async (_req, res, next) => {
   try {
-    const vendors = await VendorModel.find().sort({ name: 1 });
-    const items: VendorListItem[] = [];
-    for (const vendor of vendors) {
-      items.push({ ...toVendorDTO(vendor), ...(await linkedCountsFor(vendor._id.toString())) });
-    }
+    // Constant query count: one grouped aggregation per linked collection,
+    // then the counts are joined in memory — never 4 countDocuments per vendor.
+    const [vendors, equipmentCounts, pointCounts, obstacleCounts] = await Promise.all([
+      VendorModel.find().sort({ name: 1 }),
+      EquipmentItemModel.aggregate<{ _id: unknown; count: number }>([
+        { $match: { isArchived: false, responsibleVendorId: { $ne: null } } },
+        { $group: { _id: '$responsibleVendorId', count: { $sum: 1 } } },
+      ]),
+      HandoverPointModel.aggregate<{ _id: unknown; count: number }>([
+        { $match: { isArchived: false, responsibleVendorId: { $ne: null } } },
+        { $group: { _id: '$responsibleVendorId', count: { $sum: 1 } } },
+      ]),
+      ObstacleModel.aggregate<{
+        _id: unknown;
+        openObstacleCount: number;
+        closedObstacleCount: number;
+      }>([
+        { $match: { responsibleVendorId: { $ne: null } } },
+        {
+          $group: {
+            _id: '$responsibleVendorId',
+            openObstacleCount: {
+              $sum: { $cond: [{ $ne: ['$status', 'closed'] }, 1, 0] },
+            },
+            closedObstacleCount: {
+              $sum: { $cond: [{ $eq: ['$status', 'closed'] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+    ]);
+    const equipmentByVendor = new Map(
+      equipmentCounts.map((row) => [String(row._id), row.count]),
+    );
+    const pointsByVendor = new Map(pointCounts.map((row) => [String(row._id), row.count]));
+    const obstaclesByVendor = new Map(
+      obstacleCounts.map((row) => [
+        String(row._id),
+        { openObstacleCount: row.openObstacleCount, closedObstacleCount: row.closedObstacleCount },
+      ]),
+    );
+    const items: VendorListItem[] = vendors.map((vendor) => {
+      const vendorId = vendor._id.toString();
+      const obstacleCount = obstaclesByVendor.get(vendorId);
+      return {
+        ...toVendorDTO(vendor),
+        equipmentCount: equipmentByVendor.get(vendorId) ?? 0,
+        handoverPointCount: pointsByVendor.get(vendorId) ?? 0,
+        openObstacleCount: obstacleCount?.openObstacleCount ?? 0,
+        closedObstacleCount: obstacleCount?.closedObstacleCount ?? 0,
+      };
+    });
     res.json({ vendors: items });
   } catch (err) {
     next(err);

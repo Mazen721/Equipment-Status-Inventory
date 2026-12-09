@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { HydratedDocument } from 'mongoose';
+import type { ClientSession, HydratedDocument } from 'mongoose';
 import {
   FLOOR_LEVEL_SORT_ORDER,
   ROOM_ATTRIBUTES,
@@ -152,23 +152,41 @@ interface ParsedImportRow {
   peripheralsSummary: ReturnType<typeof extractPeripheralsSummary>;
 }
 
-async function upsertImportedSpace(parsed: ParsedImportRow): Promise<'upserted' | 'skipped'> {
-  let floor: HydratedDocument<FloorDocument> | null = await FloorModel.findOne({
-    buildingId: parsed.building._id,
-    level: parsed.floorLevel,
-  });
-  floor ??= await FloorModel.create({
-    buildingId: parsed.building._id,
-    level: parsed.floorLevel,
-    labelAr: parsed.floorLabelAr,
-    sortOrder: FLOOR_LEVEL_SORT_ORDER[parsed.floorLevel],
-    hasIdf: false,
-    seededFromSource: false,
-  });
-  const existing = await SpaceModel.findOne({
-    buildingId: parsed.building._id,
-    code: parsed.code,
-  });
+async function upsertImportedSpace(
+  parsed: ParsedImportRow,
+  session?: ClientSession,
+): Promise<'upserted' | 'skipped'> {
+  let floor: HydratedDocument<FloorDocument> | null = await FloorModel.findOne(
+    {
+      buildingId: parsed.building._id,
+      level: parsed.floorLevel,
+    },
+    null,
+    session ? { session } : undefined,
+  );
+  if (floor == null) {
+    [floor] = await FloorModel.create(
+      [
+        {
+          buildingId: parsed.building._id,
+          level: parsed.floorLevel,
+          labelAr: parsed.floorLabelAr,
+          sortOrder: FLOOR_LEVEL_SORT_ORDER[parsed.floorLevel],
+          hasIdf: false,
+          seededFromSource: false,
+        },
+      ],
+      session ? { session } : undefined,
+    );
+  }
+  const existing = await SpaceModel.findOne(
+    {
+      buildingId: parsed.building._id,
+      code: parsed.code,
+    },
+    null,
+    session ? { session } : undefined,
+  );
   if (existing != null) {
     // User-edit preservation (FR-024): an import never overwrites a record
     // a user has already modified through the API. Import writes themselves
@@ -185,28 +203,34 @@ async function upsertImportedSpace(parsed: ParsedImportRow): Promise<'upserted' 
       attributes: parsed.attributes,
       peripheralsSummary: parsed.peripheralsSummary,
     });
-    await existing.save();
+    await existing.save(session ? { session } : undefined);
     return 'upserted';
   }
-  await SpaceModel.create({
-    buildingId: parsed.building._id,
-    floorId: floor._id,
-    code: parsed.code,
-    rawCode: parsed.rawCode,
-    nameAr: parsed.nameAr,
-    spaceType: parsed.spaceType,
-    studentCapacity: parsed.studentCapacity,
-    areaSqm: parsed.areaSqm,
-    attributes: parsed.attributes,
-    peripheralsSummary: parsed.peripheralsSummary,
-    seededFromSource: false,
-  });
+  await SpaceModel.create(
+    [
+      {
+        buildingId: parsed.building._id,
+        floorId: floor._id,
+        code: parsed.code,
+        rawCode: parsed.rawCode,
+        nameAr: parsed.nameAr,
+        spaceType: parsed.spaceType,
+        studentCapacity: parsed.studentCapacity,
+        areaSqm: parsed.areaSqm,
+        attributes: parsed.attributes,
+        peripheralsSummary: parsed.peripheralsSummary,
+        seededFromSource: false,
+      },
+    ],
+    session ? { session } : undefined,
+  );
   return 'upserted';
 }
 
 export async function importSpacesSurveyWorkbook(
   buffer: Buffer,
   explicitBuildingId?: string,
+  session?: ClientSession,
 ): Promise<SpaceImportResult> {
   const workbook = new ExcelJS.Workbook();
   try {
@@ -227,7 +251,13 @@ export async function importSpacesSurveyWorkbook(
     );
   }
   const explicitBuilding =
-    explicitBuildingId != null ? await BuildingModel.findById(explicitBuildingId) : null;
+    explicitBuildingId != null
+      ? await BuildingModel.findById(
+          explicitBuildingId,
+          null,
+          session ? { session } : undefined,
+        )
+      : null;
   if (explicitBuildingId != null && explicitBuilding == null) {
     throw new AppError(422, 'VALIDATION_ERROR', 'المبنى المحدد للاستيراد غير موجود');
   }
@@ -311,7 +341,12 @@ export async function importSpacesSurveyWorkbook(
     carriedFloor = floor;
 
     const building =
-      explicitBuilding ?? (await BuildingModel.findOne({ code: code.charAt(0) }));
+      explicitBuilding ??
+      (await BuildingModel.findOne(
+        { code: code.charAt(0) },
+        null,
+        session ? { session } : undefined,
+      ));
     if (building == null) {
       result.rowErrors.push({
         rowNumber,
@@ -377,23 +412,26 @@ export async function importSpacesSurveyWorkbook(
     }
     seenCodes.add(seenKey);
 
-    const outcome = await upsertImportedSpace({
-      building,
-      floorLevel: floor.level,
-      floorLabelAr: floor.labelAr,
-      code,
-      rawCode,
-      nameAr,
-      spaceType,
-      studentCapacity,
-      areaSqm,
-      attributes,
-      peripheralsSummary: extractPeripheralsSummary({
-        computersText: rawByKey.lecturerLabComputers,
-        notesText: rawByKey.additionalNotes,
+    const outcome = await upsertImportedSpace(
+      {
+        building,
+        floorLevel: floor.level,
+        floorLabelAr: floor.labelAr,
+        code,
+        rawCode,
+        nameAr,
         spaceType,
-      }),
-    });
+        studentCapacity,
+        areaSqm,
+        attributes,
+        peripheralsSummary: extractPeripheralsSummary({
+          computersText: rawByKey.lecturerLabComputers,
+          notesText: rawByKey.additionalNotes,
+          spaceType,
+        }),
+      },
+      session,
+    );
     if (outcome === 'upserted') result.upsertedCount += 1;
     else result.skippedUserModifiedCount += 1;
   }

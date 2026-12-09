@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { Types } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
 import type { HandoverPointImportResult } from 'shared';
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel } from '../models/building.model.js';
@@ -37,6 +37,7 @@ function mapColumns(headerRow: ExcelJS.Row, columnCount: number): Map<string, nu
 
 export async function importHandoverPointsWorkbook(
   buffer: Buffer,
+  session?: ClientSession,
 ): Promise<HandoverPointImportResult> {
   const workbook = new ExcelJS.Workbook();
   try {
@@ -58,10 +59,16 @@ export async function importHandoverPointsWorkbook(
   }
 
   const [buildings, systems, vendors, users] = await Promise.all([
-    BuildingModel.find().select('code').lean(),
-    SystemCategoryModel.find().select('code').lean(),
-    VendorModel.find().select('code').lean(),
-    UserModel.find({ role: 'inspector', isActive: true }).select('username').lean(),
+    BuildingModel.find({}, null, session ? { session } : undefined).select('code').lean(),
+    SystemCategoryModel.find({}, null, session ? { session } : undefined).select('code').lean(),
+    VendorModel.find({}, null, session ? { session } : undefined).select('code').lean(),
+    UserModel.find(
+      { role: 'inspector', isActive: true },
+      null,
+      session ? { session } : undefined,
+    )
+      .select('username')
+      .lean(),
   ]);
   const buildingIdByCode = new Map(buildings.map((b) => [b.code, b._id]));
   const systemIdByCode = new Map(systems.map((s) => [s.code, s._id]));
@@ -108,7 +115,11 @@ export async function importHandoverPointsWorkbook(
     let spaceId: Types.ObjectId | undefined;
     let floorId: Types.ObjectId | undefined;
     if (spaceCode.length > 0) {
-      const space = await SpaceModel.findOne({ buildingId, code: spaceCode })
+      const space = await SpaceModel.findOne(
+        { buildingId, code: spaceCode },
+        null,
+        session ? { session } : undefined,
+      )
         .select('floorId')
         .lean();
       if (space == null) {
@@ -136,24 +147,35 @@ export async function importHandoverPointsWorkbook(
         continue;
       }
     }
-    const existing = await HandoverPointModel.findOne({ code }).select('_id').lean();
+    const existing = await HandoverPointModel.findOne(
+      { code },
+      null,
+      session ? { session } : undefined,
+    )
+      .select('_id')
+      .lean();
     if (existing != null) {
       fail('توجد نقطة استلام بهذا الكود بالفعل');
       continue;
     }
-    await HandoverPointModel.create({
-      code,
-      buildingId,
-      systemId,
-      floorId,
-      spaceId,
-      titleAr,
-      descriptionAr: cellText(row, columns.get('descriptionar')),
-      assignedInspectorId: assignedInspectorId ?? null,
-      responsibleVendorId: responsibleVendorId ?? null,
-      status: 'pending',
-      revision: 1,
-    });
+    await HandoverPointModel.create(
+      [
+        {
+          code,
+          buildingId,
+          systemId,
+          floorId,
+          spaceId,
+          titleAr,
+          descriptionAr: cellText(row, columns.get('descriptionar')),
+          assignedInspectorId: assignedInspectorId ?? null,
+          responsibleVendorId: responsibleVendorId ?? null,
+          status: 'pending',
+          revision: 1,
+        },
+      ],
+      session ? { session } : undefined,
+    );
     result.createdCount += 1;
   }
   return result;

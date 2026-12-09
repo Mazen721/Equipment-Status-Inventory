@@ -521,6 +521,15 @@ describe('Excel import & export (T052/T053)', () => {
     expect(errorRows).toContain(17);
     expect(errorRows).toContain(18);
 
+    // BUG-012: import writes + audit entry are committed through runAudited.
+    const audit = await request(app)
+      .get('/api/audit?entityType=equipment')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(
+      (audit.body.entries as Array<{ actionAr: string }>).map((entry) => entry.actionAr),
+    ).toContain('استيراد جرد الأجهزة والمعدات من ملف Excel');
+
     const { EquipmentItemModel } = await import('../src/models/equipment-item.model.js');
     const rack = await EquipmentItemModel.findOne({ seedKey: 'DC:rack-42u:r16' }).lean();
     expect(rack?.quantity).toBe(99);

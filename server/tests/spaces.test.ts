@@ -529,6 +529,16 @@ describe('spaces Excel import/export (T043/T044)', () => {
     const result = imported.body as SpaceImportResult;
     expect(result).toMatchObject({ upsertedCount: 2, skippedUserModifiedCount: 0, rowErrors: [] });
 
+    // BUG-012: the import writes and its audit entry are committed together
+    // through runAudited (sequential fallback on this standalone instance).
+    const audit = await request(app)
+      .get('/api/audit?entityType=space')
+      .set(...auth(adminToken))
+      .expect(200);
+    expect(
+      (audit.body.entries as Array<{ actionAr: string }>).map((entry) => entry.actionAr),
+    ).toContain('استيراد مسح الفراغات من ملف Excel');
+
     const { SpaceModel } = await import('../src/models/space.model.js');
     const importedA901 = await SpaceModel.findOne({ code: 'A901' });
     expect(importedA901?.attributes.electronicDoors.state).toBe('installed_inactive');

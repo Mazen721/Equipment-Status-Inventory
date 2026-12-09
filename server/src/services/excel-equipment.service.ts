@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import type { ClientSession } from 'mongoose';
 import {
   EQUIPMENT_STATUSES,
   EQUIPMENT_STATUS_BADGES,
@@ -61,28 +62,38 @@ async function upsertImportedDcItem(
   parsed: ParsedDcReadinessItem,
   vendorsByCode: Map<string, VendorDocument>,
   result: EquipmentImportResult,
+  session?: ClientSession,
 ): Promise<void> {
   const responsibleVendorId = resolveVendorByCode(
     parsed.responsibleVendorCode,
     vendorsByCode,
     result.warnings,
   );
-  const existing = await DcReadinessItemModel.findOne({ systemKey: parsed.systemKey });
+  const existing = await DcReadinessItemModel.findOne(
+    { systemKey: parsed.systemKey },
+    null,
+    session ? { session } : undefined,
+  );
   if (existing == null) {
-    await DcReadinessItemModel.create({
-      systemKey: parsed.systemKey,
-      nameEn: parsed.nameEn,
-      nameAr: parsed.nameAr,
-      description: parsed.description,
-      status: parsed.status,
-      rawSourceStatus: parsed.rawSourceStatus,
-      notesFlagBlocker: parsed.notesFlagBlocker,
-      responsibleVendorId,
-      expectedDate: parsed.expectedDate,
-      rawExpectedDateNote: parsed.rawExpectedDateNote,
-      notes: parsed.notes,
-      seededFromSource: false,
-    });
+    await DcReadinessItemModel.create(
+      [
+        {
+          systemKey: parsed.systemKey,
+          nameEn: parsed.nameEn,
+          nameAr: parsed.nameAr,
+          description: parsed.description,
+          status: parsed.status,
+          rawSourceStatus: parsed.rawSourceStatus,
+          notesFlagBlocker: parsed.notesFlagBlocker,
+          responsibleVendorId,
+          expectedDate: parsed.expectedDate,
+          rawExpectedDateNote: parsed.rawExpectedDateNote,
+          notes: parsed.notes,
+          seededFromSource: false,
+        },
+      ],
+      session ? { session } : undefined,
+    );
     result.dcUpdatedCount += 1;
     return;
   }
@@ -104,7 +115,7 @@ async function upsertImportedDcItem(
     rawExpectedDateNote: parsed.rawExpectedDateNote,
     notes: parsed.notes,
   });
-  await existing.save();
+  await existing.save(session ? { session } : undefined);
   result.dcUpdatedCount += 1;
 }
 
@@ -116,6 +127,7 @@ async function upsertImportedEquipmentItem(
     vendorsByCode: Map<string, VendorDocument>;
   },
   result: EquipmentImportResult,
+  session?: ClientSession,
 ): Promise<void> {
   const buildingId = context.buildingIdByCode.get(parsed.buildingCode);
   const systemId = context.systemIdByCode.get(parsed.systemCode);
@@ -131,7 +143,11 @@ async function upsertImportedEquipmentItem(
     context.vendorsByCode,
     result.warnings,
   );
-  const existing = await EquipmentItemModel.findOne({ seedKey: parsed.seedKey });
+  const existing = await EquipmentItemModel.findOne(
+    { seedKey: parsed.seedKey },
+    null,
+    session ? { session } : undefined,
+  );
   if (existing != null) {
     if (existing.userModifiedAt != null) {
       result.skippedUserModifiedCount += 1;
@@ -152,32 +168,40 @@ async function upsertImportedEquipmentItem(
       responsibleVendorId,
       notes: parsed.notes,
     });
-    await existing.save();
+    await existing.save(session ? { session } : undefined);
     result.updatedCount += 1;
     return;
   }
-  await EquipmentItemModel.create({
-    seedKey: parsed.seedKey,
-    itemCode: parsed.itemCode,
-    mohesrCategory: parsed.mohesrCategory,
-    buildingId,
-    systemId,
-    description: parsed.description,
-    quantity: parsed.quantity,
-    rackTotalU: parsed.rackTotalU,
-    proposedDeliveryDate: parsed.proposedDeliveryDate,
-    currentExpectedDate: parsed.currentExpectedDate,
-    warrantyOrLicenseExpiry: null,
-    status: parsed.status,
-    rawSourceStatus: parsed.rawSourceStatus,
-    responsibleVendorId,
-    notes: parsed.notes,
-    seededFromSource: false,
-  });
+  await EquipmentItemModel.create(
+    [
+      {
+        seedKey: parsed.seedKey,
+        itemCode: parsed.itemCode,
+        mohesrCategory: parsed.mohesrCategory,
+        buildingId,
+        systemId,
+        description: parsed.description,
+        quantity: parsed.quantity,
+        rackTotalU: parsed.rackTotalU,
+        proposedDeliveryDate: parsed.proposedDeliveryDate,
+        currentExpectedDate: parsed.currentExpectedDate,
+        warrantyOrLicenseExpiry: null,
+        status: parsed.status,
+        rawSourceStatus: parsed.rawSourceStatus,
+        responsibleVendorId,
+        notes: parsed.notes,
+        seededFromSource: false,
+      },
+    ],
+    session ? { session } : undefined,
+  );
   result.createdCount += 1;
 }
 
-export async function importEquipmentWorkbook(buffer: Buffer): Promise<EquipmentImportResult> {
+export async function importEquipmentWorkbook(
+  buffer: Buffer,
+  session?: ClientSession,
+): Promise<EquipmentImportResult> {
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
@@ -200,9 +224,9 @@ export async function importEquipmentWorkbook(buffer: Buffer): Promise<Equipment
   };
 
   const [vendors, buildings, systems] = await Promise.all([
-    VendorModel.find(),
-    BuildingModel.find(),
-    SystemCategoryModel.find(),
+    VendorModel.find({}, null, session ? { session } : undefined),
+    BuildingModel.find({}, null, session ? { session } : undefined),
+    SystemCategoryModel.find({}, null, session ? { session } : undefined),
   ]);
   const vendorsByCode = new Map(vendors.map((vendor) => [vendor.code, vendor]));
   const context = {
@@ -222,7 +246,7 @@ export async function importEquipmentWorkbook(buffer: Buffer): Promise<Equipment
       });
       continue;
     }
-    await upsertImportedDcItem(parsed, vendorsByCode, result);
+    await upsertImportedDcItem(parsed, vendorsByCode, result, session);
   }
 
   const sequenceByBuilding: Record<string, number> = {};
@@ -239,7 +263,7 @@ export async function importEquipmentWorkbook(buffer: Buffer): Promise<Equipment
       });
       continue;
     }
-    await upsertImportedEquipmentItem(parsed, context, result);
+    await upsertImportedEquipmentItem(parsed, context, result, session);
   }
 
   return result;
