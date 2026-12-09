@@ -14,7 +14,8 @@ Deliver a unified, production-grade Arabic-first (`dir="rtl"`, `lang="ar"`) full
 **Primary Dependencies**:
 - `shared/`: `zod`
 - `server/`: `express`, `mongoose`, `jsonwebtoken`, `bcryptjs`, `express-rate-limit`, `multer`, `file-type` *(magic-byte content sniffing)*, `node-cron` *(scheduled-jobs runner)*, `cors`, `helmet`, `compression`, `exceljs`, `adm-zip`, `fast-xml-parser`
-- `client/`: `react` (`19.x`), `react-dom`, `react-router`, `@tanstack/react-query`, `tailwindcss` (`v4`), `recharts`, `dexie`, `dexie-react-hooks`, `vite-plugin-pwa`, `pdfjs-dist`, `react-zoom-pan-pinch`, `lucide-react`
+- `client/`: `react` (`19.x`), `react-dom`, `react-router`, `tailwindcss` (`v4`), `recharts`, `dexie`, `vite-plugin-pwa`, `pdfjs-dist`, `react-zoom-pan-pinch`, `lucide-react`
+- Client data layer (as built): a hand-written `fetch` wrapper in `client/src/lib/api-client.ts` (single `/api` base path, Bearer token, Arabic toast errors, blob downloads) consumed with per-page `useState`/`useEffect`; `Dexie.js` (`client/src/offline/`) is the only client-side cache and persistent queue (assigned-points cache, inspection outbox, photo blobs). There is intentionally **no** server-state library (`TanStack Query`) and **no** `dexie-react-hooks`; data freshness is handled by explicit refresh-after-mutation and the offline drain loop.
 - Cloud IaC & DevOps: `railway` (`railway/iac` for `.railway/railway.ts`), `concurrently`
 
 **Storage**: MongoDB `7+` (`Mongoose` with unique idempotency & compound indexes + single-transaction mutation/audit writes) + persistent Railway filesystem volume (`UPLOAD_DIR=/data/uploads`, `4096 MB` initial sizing for ~`2,000` photos + `~60` drawing packages with 80% quota alert, coordinated daily MongoDB + `UPLOAD_DIR` backup + mandatory launch restore test per Dorak rule, and S3-compatible object-storage growth path) + client-side IndexedDB (`Dexie.js`) wiped on logout  
