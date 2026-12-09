@@ -1,0 +1,18 @@
+# Build context trimming for the repo-root Docker build (server/Dockerfile).
+# Node modules and build output are produced inside the image, never sent.
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+.gitignore
+.env
+.env.*
+uploads
+test-results
+playwright-report
+*.log
+.DS_Store
+# Duplicate source workbooks are never seeded or imported; keep them out of
+# the image context (research §4.1 / spec FR-024).
+reference-data/duplicates-archive

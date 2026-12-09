@@ -104,6 +104,7 @@ export default defineRailway(() => {
       UPLOAD_VOLUME_LIMIT_MB: "4096",
       UPLOAD_QUOTA_ALERT_PCT: "80",
       SEED_DEMO_USERS: "false", // CRITICAL: Demo accounts NEVER seeded in production by default
+      ENABLE_DEMO_LOGIN: "false", // CRITICAL: Showcase demo-login endpoint stays disabled in production (env default is false)
       ALLOW_VERCEL_PREVIEWS: "false", // CRITICAL: Explicit CLIENT_URL only in production; never bare *.vercel.app
       VERCEL_PROJECT_SLUG: "mnu-low-current",
       SCHEDULER_ENABLED: "true", // Runs server/src/jobs/scheduler.ts (48h deadline warnings, overdue flags, 30d license alerts, 24h orphan-photo sweep, 80% disk quota check)
@@ -161,6 +162,7 @@ export default defineRailway(() => {
   - `ALLOW_VERCEL_PREVIEWS=false` *(set `true` ONLY in preview/staging, scoped strictly to `VERCEL_PROJECT_SLUG`)*
   - `VERCEL_PROJECT_SLUG=mnu-low-current`
   - `SEED_DEMO_USERS=true` *(local dev only; MUST be `false` in production Railway IaC)*
+  - `ENABLE_DEMO_LOGIN=false` *(showcase-only `POST /api/auth/demo-login`; defaults to `false` in `server/src/config/env.ts` and MUST stay `false` in production Railway IaC)*
   - `SCHEDULER_ENABLED=true`
 - **`client/.env.example`**:
   - `VITE_API_URL=/api` *(local dev uses Vite proxy `/api` → `http://localhost:4000/api`; Vercel production sets `VITE_API_URL=https://<railway-api-domain>/api`)*

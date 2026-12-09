@@ -211,6 +211,7 @@ description: "Dependency-ordered implementation tasks for MNU Low-Current System
 - [x] T072 Configure `Playwright` multi-viewport test runner with explicit projects for `1440×900`, `1280×800`, `390×844`, and `360×740` in `e2e/playwright.config.ts`
 - [x] T073 Implement mandatory `Playwright` viewport & E2E verification suite asserting `scrollWidth <= clientWidth` across every screen/modal/bottom-sheet/table/card-stack/map-viewer, single-row desktop header nav at `1280×800`, `>=44×44px` mobile touch targets & `>=52px` segmented `فحصي` buttons on `390×844` and `360×740`, `mnu-emblem.png` light-zone & empty zero-shift broken-asset fallback, `.bidi-ltr` isolation & `'Cairo'` `letter-spacing: 0`, shared-tablet Dexie logout wipe, offline `فحصي` capture + foreground auto-sync, in-layer floor-plan marker anchoring, and real `390×844` viewport screenshots per `DESIGN.md` §11 in `e2e/viewport-and-workflows.spec.ts`
 - [x] T074 Execute full workspace verification (`npm run typecheck`, `npm test`, `npm run build`, `npm run seed` idempotency & `skipped_user_modified` re-run check, Docker/Railway config check confirming zero `railway.json`/`railway.toml`, and `npm run test:e2e`) per `specs/001-mnu-low-current-platform/quickstart.md`
+  - Phase 2 audit re-verification: the stray root `railway.toml` was removed, leaving `.railway/railway.ts` as the only Railway config; `server/Dockerfile` now ships the read-only `reference-data/` seed inputs while `.dockerignore` excludes `reference-data/duplicates-archive/`.
 
 ---
 

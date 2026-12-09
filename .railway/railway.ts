@@ -1,11 +1,20 @@
-import { defineRailway, github, project, service, volume } from "railway/iac";
+import {
+  defineRailway,
+  mongo,
+  preserve,
+  project,
+  service,
+  volume,
+} from "railway/iac";
 
 export default defineRailway(() => {
+  const db = mongo("mongo");
+
   const api = service("api", {
-    source: github("Mazen721/Equipment-Status-Inventory", {
-      branch: "001-mnu-low-current-platform",
-      rootDirectory: "/",
-    }),
+    source: {
+      repo: preserve(),
+      rootDirectory: ".",
+    },
     build: {
       builder: "DOCKERFILE",
       dockerfilePath: "server/Dockerfile",
@@ -13,36 +22,30 @@ export default defineRailway(() => {
     deploy: {
       startCommand: "node server/dist/index.js",
       healthcheckPath: "/api/health",
-      healthcheckTimeout: 300,
+      healthcheckTimeout: 120,
       restartPolicyType: "ON_FAILURE",
       restartPolicyMaxRetries: 5,
     },
     env: {
       NODE_ENV: "production",
-      MONGODB_URI: "${{ MongoDB.MONGO_URL }}",
-      JWT_SECRET: { generate: { length: 64 } },
-      JWT_EXPIRES_IN: "12h",
-      CLIENT_URL: "https://mnu-low-current.vercel.app",
+      MONGODB_URI: db.env.MONGO_URL,
       UPLOAD_DIR: "/data/uploads",
-      SCHEDULER_ENABLED: "true",
+      UPLOAD_VOLUME_LIMIT_MB: "4096",
+      UPLOAD_QUOTA_ALERT_PCT: "80",
       SEED_DEMO_USERS: "false",
       ENABLE_DEMO_LOGIN: "false",
       ALLOW_VERCEL_PREVIEWS: "false",
       VERCEL_PROJECT_SLUG: "mnu-low-current",
+      SCHEDULER_ENABLED: "true",
+      CLIENT_URL: preserve(),
+      JWT_SECRET: preserve(),
+    },
+    volumeMounts: {
+      "/data/uploads": volume("uploads", { sizeMB: 4096 }),
     },
   });
 
-  const uploads = volume("uploads", { sizeMB: 4096 }).mount("/data/uploads");
-
-  const mongo = service("MongoDB", {
-    source: { image: "mongo:7" },
-    env: {
-      MONGO_INITDB_ROOT_USERNAME: "mongo",
-      MONGO_INITDB_ROOT_PASSWORD: { generate: { length: 32 } },
-    },
-  }).addVolume(volume("mongo-data", { sizeMB: 2048 }).mount("/data/db"));
-
   return project("mnu-low-current-platform", {
-    resources: [api, uploads, mongo],
+    resources: [db, api],
   });
 });
