@@ -7,7 +7,7 @@ import Dexie, { type Table } from 'dexie';
 
 export type OfflineOperationType = 'inspection' | 'obstacle_retest';
 export type OfflineSyncState = 'queued' | 'uploading_photos' | 'syncing' | 'awaiting_photos' | 'error';
-export type PhotoUploadState = 'pending' | 'uploading' | 'uploaded' | 'error';
+export type PhotoUploadState = 'pending' | 'uploading' | 'uploaded' | 'error' | 'failed';
 
 // Cached HandoverPointDTO + display labels for the «فحصي» list (data-model §3).
 export interface AssignedPointCacheRow {
@@ -53,6 +53,8 @@ export interface OfflinePhotoBlobRow {
   sizeBytes: number;
   blob: Blob;
   uploadState: PhotoUploadState;
+  /** Bounded retry counter; the blob is marked `failed` at the limit. */
+  uploadAttempts?: number;
   serverFileId?: string;
   lastError?: string;
 }

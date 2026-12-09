@@ -109,32 +109,83 @@ function toSyncOperation(row: OfflineInspectionQueueRow): SyncOperation {
 
 let drainInFlight = false;
 
-async function uploadPendingPhotos(): Promise<void> {
+/** Bounded retries per photo before it is parked in the terminal `failed` state. */
+export const MAX_PHOTO_UPLOAD_ATTEMPTS = 5;
+
+export interface PhotoUploadOutcome {
+  uploaded: number;
+  failed: number;
+  /** Photos that reached the retry limit during THIS pass. */
+  exhausted: number;
+}
+
+interface PhotoBlobStore {
+  update(clientPhotoId: string, changes: Partial<OfflinePhotoBlobRow>): Promise<unknown>;
+}
+
+/**
+ * Uploads a batch of photos one by one, isolating failures: a photo that keeps
+ * failing is recorded with its attempt count and the loop moves on, so one bad
+ * blob never blocks the rest of the outbox (head-of-line blocking). The caller
+ * receives the same error state and can surface it; nothing is thrown here.
+ */
+export async function uploadPhotoBatch(
+  pending: readonly OfflinePhotoBlobRow[],
+  uploadOne: (photo: OfflinePhotoBlobRow) => Promise<string>,
+  store: PhotoBlobStore,
+  maxAttempts: number = MAX_PHOTO_UPLOAD_ATTEMPTS,
+): Promise<PhotoUploadOutcome> {
+  let uploaded = 0;
+  let failed = 0;
+  let exhausted = 0;
+  for (const photo of pending) {
+    const attempts = photo.uploadAttempts ?? 0;
+    if (photo.uploadState === 'failed' || attempts >= maxAttempts) {
+      failed += 1;
+      continue;
+    }
+    await store.update(photo.clientPhotoId, { uploadState: 'uploading' });
+    try {
+      const fileId = await uploadOne(photo);
+      await store.update(photo.clientPhotoId, {
+        uploadState: 'uploaded',
+        serverFileId: fileId,
+        uploadAttempts: attempts + 1,
+        lastError: undefined,
+      });
+      uploaded += 1;
+    } catch (err) {
+      const nextAttempts = attempts + 1;
+      const isExhausted = nextAttempts >= maxAttempts;
+      await store.update(photo.clientPhotoId, {
+        uploadState: isExhausted ? 'failed' : 'error',
+        uploadAttempts: nextAttempts,
+        lastError: err instanceof Error ? err.message : 'فشل رفع الصورة',
+      });
+      failed += 1;
+      if (isExhausted) exhausted += 1;
+    }
+  }
+  return { uploaded, failed, exhausted };
+}
+
+async function uploadPendingPhotos(): Promise<PhotoUploadOutcome> {
   const pending = await offlineDb.offlinePhotoBlobs
     .where('uploadState')
     .anyOf('pending', 'error')
     .toArray();
-  for (const photo of pending) {
-    await offlineDb.offlinePhotoBlobs.update(photo.clientPhotoId, { uploadState: 'uploading' });
-    try {
+  return uploadPhotoBatch(
+    pending,
+    async (photo) => {
       const formData = new FormData();
       formData.append('clientPhotoId', photo.clientPhotoId);
       formData.append('clientOperationId', photo.clientOperationId);
       formData.append('file', photo.blob, photo.fileName);
       const response = await apiPostForm<{ fileId: string }>('/inspections/photos', formData);
-      await offlineDb.offlinePhotoBlobs.update(photo.clientPhotoId, {
-        uploadState: 'uploaded',
-        serverFileId: response.fileId,
-        lastError: undefined,
-      });
-    } catch (err) {
-      await offlineDb.offlinePhotoBlobs.update(photo.clientPhotoId, {
-        uploadState: 'error',
-        lastError: err instanceof Error ? err.message : 'فشل رفع الصورة',
-      });
-      throw err;
-    }
-  }
+      return response.fileId;
+    },
+    offlineDb.offlinePhotoBlobs,
+  );
 }
 
 const COMPLETED_OUTCOMES: ReadonlySet<SyncOperationResult['outcome']> = new Set([
@@ -153,7 +204,16 @@ export async function drainOfflineQueue(): Promise<boolean> {
   if (drainInFlight || !navigator.onLine) return false;
   drainInFlight = true;
   try {
-    await uploadPendingPhotos();
+    const initialUpload = await uploadPendingPhotos();
+    if (initialUpload.exhausted > 0) {
+      pushOfflineToast(
+        `${initialUpload.exhausted} صورة تعذر رفعها بعد عدة محاولات — تحقق من الاتصال`,
+        'danger',
+      );
+    }
+    // Bounded recovery pass: photos purged by the 24h orphan sweep are
+    // re-armed once, re-uploaded, and the same batch is retried immediately.
+    let photoRecoveryAttempted = false;
     for (;;) {
       const queued = await offlineDb.offlineInspectionQueue
         .orderBy('capturedAt')
@@ -170,6 +230,7 @@ export async function drainOfflineQueue(): Promise<boolean> {
       let conflictCount = 0;
       let lockedCount = 0;
       let waitingCount = 0;
+      let resetPhotoCount = 0;
       for (const row of queued) {
         const result = resultByOperationId.get(row.clientOperationId);
         if (result == null) continue;
@@ -178,6 +239,24 @@ export async function drainOfflineQueue(): Promise<boolean> {
           await offlineDb.offlineInspectionQueue.update(row.clientOperationId, {
             syncState: 'awaiting_photos',
           });
+          // The server may have swept the photo as a 24h orphan while the
+          // device was closed. Re-arm the local blobs so the recovery pass
+          // re-registers them (idempotent when the server still has them).
+          if (row.photoClientIds.length > 0) {
+            resetPhotoCount += await offlineDb.offlinePhotoBlobs
+              .where('clientPhotoId')
+              .anyOf(row.photoClientIds)
+              .filter(
+                (photo) =>
+                  photo.uploadState !== 'failed' &&
+                  (photo.uploadAttempts ?? 0) < MAX_PHOTO_UPLOAD_ATTEMPTS,
+              )
+              .modify((photo) => {
+                photo.uploadState = 'pending';
+                delete photo.serverFileId;
+                photo.lastError = undefined;
+              });
+          }
           continue;
         }
         if (COMPLETED_OUTCOMES.has(result.outcome)) {
@@ -212,7 +291,14 @@ export async function drainOfflineQueue(): Promise<boolean> {
         );
       }
       // A batch that only waits for photos must not spin forever in one drain.
-      if (waitingCount === queued.length) return false;
+      if (waitingCount === queued.length) {
+        if (resetPhotoCount > 0 && !photoRecoveryAttempted) {
+          photoRecoveryAttempted = true;
+          await uploadPendingPhotos();
+          continue;
+        }
+        return false;
+      }
       announceQueueChanged();
     }
   } catch {

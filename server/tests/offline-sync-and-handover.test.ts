@@ -201,4 +201,83 @@ describe('orphan photo sweep (T070)', () => {
       .set('Authorization', `Bearer ${inspectorToken}`)
       .expect(200);
   });
+
+  it('recovers a queued inspection after the sweep purges its photo (client re-upload path)', async () => {
+    const pointResponse = await request(app)
+      .post('/api/handover-points')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: 'HP-SW-002',
+        buildingId,
+        systemId,
+        titleAr: 'نقطة استرجاع بعد الكنس',
+        descriptionAr: 'صورة كُنسَت ثم أُعيد رفعها',
+        assignedInspectorId: inspectorId,
+        responsibleVendorId: vendorId,
+      })
+      .expect(201);
+    const pointId = pointResponse.body.point.id as string;
+    const baseRevision = (pointResponse.body.point.revision as number) ?? 1;
+
+    const clientPhotoId = randomUUID();
+    const clientOperationId = randomUUID();
+    const firstUpload = await request(app)
+      .post('/api/inspections/photos')
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .field('clientPhotoId', clientPhotoId)
+      .field('clientOperationId', clientOperationId)
+      .attach('file', PNG_BYTES, 'evidence.png')
+      .expect(201);
+    const sweptFileId = firstUpload.body.fileId as string;
+
+    // Simulate the device being closed past the 24h horizon.
+    await StoredFileModel.collection.updateOne(
+      { fileId: sweptFileId },
+      { $set: { createdAt: new Date(Date.now() - 30 * HOUR_MS) } },
+    );
+    expect(await runOrphanPhotoSweepJob(new Date())).toBeGreaterThanOrEqual(1);
+    expect(await StoredFileModel.findOne({ fileId: sweptFileId })).toBeNull();
+
+    // The client recovery pass re-arms the blob and re-uploads the same
+    // clientPhotoId; the server must register a fresh fileId.
+    const reUpload = await request(app)
+      .post('/api/inspections/photos')
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .field('clientPhotoId', clientPhotoId)
+      .field('clientOperationId', clientOperationId)
+      .attach('file', PNG_BYTES, 'evidence.png')
+      .expect(201);
+    expect(reUpload.body.fileId).not.toBe(sweptFileId);
+
+    const syncResponse = await request(app)
+      .post('/api/inspections/sync')
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .send({
+        operations: [
+          {
+            operationType: 'inspection',
+            clientOperationId,
+            handoverPointId: pointId,
+            baseRevision,
+            result: 'blocked',
+            clientPhotoIds: [clientPhotoId],
+            capturedAt: new Date().toISOString(),
+            obstacle: {
+              categoryAr: 'عطل جهاز',
+              descriptionAr: 'الكاميرا لا تعمل',
+              severity: 'high',
+              responsibleVendorId: vendorId,
+              targetDeadline: '2026-12-20',
+            },
+          },
+        ],
+      })
+      .expect(200);
+    expect(syncResponse.body.results[0].outcome).toBe('applied');
+
+    const linked = await StoredFileModel.findOne({ clientPhotoId });
+    expect(linked?.fileId).toBe(reUpload.body.fileId);
+    expect(linked?.isOrphanCandidate).toBe(false);
+    expect(linked?.linkedEntityId).not.toBeNull();
+  });
 });
