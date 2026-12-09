@@ -310,7 +310,7 @@ describe('PATCH /api/readiness/items/:code (T062)', () => {
     const entries = await AuditEntryModel.find({
       entityType: 'readiness_item',
       entityCode: PATCH_ITEM_CODE,
-    });
+    }).sort({ createdAt: 1, _id: 1 });
     expect(entries.length).toBeGreaterThanOrEqual(2);
     expect(entries[0]!.newState).toMatchObject({ response: 'no', observedValueText: '454' });
   });

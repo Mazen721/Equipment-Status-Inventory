@@ -12,10 +12,10 @@
     "build:client": "npm run build -w shared && npm run build -w client",
     "build:server": "npm run build -w shared && npm run build -w server",
     "dev": "npm run build -w shared && concurrently -n server,client -c blue,yellow \"npm run dev -w server\" \"npm run dev -w client\"",
-    "seed": "npm run build -w shared && npm run build -w server && npm run seed -w server",
+    "seed": "npm run build -w shared && npm run seed -w server",
     "start:server": "npm run start -w server",
     "test": "npm run build -w shared && npm run test -w shared && npm run test -w server && npm run test -w client",
-    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "test:e2e": "playwright test",
     "typecheck": "npm run build -w shared && npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client"
   },
   "workspaces": [

@@ -22,6 +22,17 @@ import { env as serverEnv } from '../src/config/env.js';
 // auth.test.ts; plan-file serving/SVG rules live in files.test.ts.)
 
 const execFileAsync = promisify(execFile);
+// Run npm through cmd.exe on Windows: Node 20+ refuses to execFile a .cmd
+// launcher directly (EINVAL), and `shell:true` triggers DEP0190. The argv is
+// fixed and contains no user input, so the cmd string is safe.
+function npmInvocation(args: string[]): { file: string; argv: string[] } {
+  return process.platform === 'win32'
+    ? {
+        file: process.env.ComSpec ?? 'cmd.exe',
+        argv: ['/d', '/c', ['npm', ...args].join(' ')],
+      }
+    : { file: 'npm', argv: args };
+}
 const SERVER_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SEED_SCRIPT = path.join(SERVER_DIR, 'dist', 'seed', 'index.js');
 // The vitest env pins the secret for the app under test; sign test tokens
@@ -67,7 +78,11 @@ async function auditCount(filter: Record<string, unknown>): Promise<number> {
 }
 
 beforeAll(async () => {
-  await execFileAsync('npm', ['run', 'build'], { cwd: SERVER_DIR, maxBuffer: 16 * 1024 * 1024 });
+  const npmBuild = npmInvocation(['run', 'build']);
+  await execFileAsync(npmBuild.file, npmBuild.argv, {
+    cwd: SERVER_DIR,
+    maxBuffer: 16 * 1024 * 1024,
+  });
   mongoServer = await MongoMemoryServer.create();
   mongoUri = mongoServer.getUri('mnu-security-test');
   await mongoose.connect(mongoUri);

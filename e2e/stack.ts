@@ -13,11 +13,22 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 // would.
 
 const execFileAsync = promisify(execFile);
+// Run npm through cmd.exe on Windows: Node 20+ refuses to execFile a .cmd
+// launcher directly (EINVAL), and `shell:true` triggers DEP0190. The argv is
+// fixed and contains no user input, so the cmd string is safe.
+function npmInvocation(args: string[]): { file: string; argv: string[] } {
+  return process.platform === 'win32'
+    ? {
+        file: process.env.ComSpec ?? 'cmd.exe',
+        argv: ['/d', '/c', ['npm', ...args].join(' ')],
+      }
+    : { file: 'npm', argv: args };
+}
 const E2E_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(E2E_DIR, '..');
 const SERVER_DIR = path.join(REPO_ROOT, 'server');
 const CLIENT_DIR = path.join(REPO_ROOT, 'client');
-const UPLOAD_DIR = '/tmp/mnu-e2e-uploads';
+const UPLOAD_DIR = path.join(os.tmpdir(), 'mnu-e2e-uploads');
 const STACK_TOKEN_KEY = "e2e-stack-key-0123456789abcdef01234567";
 
 // Ports 4100/5273 (not the quickstart 4000/5173): another local stack may
@@ -154,11 +165,13 @@ async function seedFloorPlan(adminToken: string): Promise<StackInfo> {
 }
 
 export async function startStack(): Promise<void> {
-  await execFileAsync('npm', ['run', 'build', '-w', 'shared'], {
+  const buildShared = npmInvocation(['run', 'build', '-w', 'shared']);
+  await execFileAsync(buildShared.file, buildShared.argv, {
     cwd: REPO_ROOT,
     maxBuffer: 16 * 1024 * 1024,
   });
-  await execFileAsync('npm', ['run', 'build', '-w', 'server'], {
+  const buildServer = npmInvocation(['run', 'build', '-w', 'server']);
+  await execFileAsync(buildServer.file, buildServer.argv, {
     cwd: REPO_ROOT,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -196,9 +209,19 @@ export async function startStack(): Promise<void> {
   const info = await seedFloorPlan(adminToken);
   await fs.writeFile(STACK_INFO_PATH, JSON.stringify(info));
 
+  // Run Vite's JS entry with the current Node binary: on Windows the
+  // `node_modules/.bin/vite` shim is a shell script that spawn() cannot
+  // execute directly (ENOENT).
   viteProcess = spawn(
-    path.join(REPO_ROOT, 'node_modules', '.bin', 'vite'),
-    ['--port', '5273', '--strictPort', '--host', '127.0.0.1'],
+    process.execPath,
+    [
+      path.join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js'),
+      '--port',
+      '5273',
+      '--strictPort',
+      '--host',
+      '127.0.0.1',
+    ],
     { cwd: CLIENT_DIR, env: { ...process.env, VITE_API_URL: `${API_BASE}/api` }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   viteProcess.stderr?.on('data', (chunk) => process.stderr.write(`[vite] ${chunk}`));
