@@ -50,6 +50,20 @@ inspectionsRouter.post('/photos', handlePhotoUpload, async (req, res, next) => {
     const existing = await StoredFileModel.findOne({ clientPhotoId: form.clientPhotoId });
     if (existing != null) {
       const { promises: fs } = await import('node:fs');
+      const sameOwner = existing.uploadedById.toString() === authReq.user.id;
+      const sameOperation =
+        existing.clientOperationId == null || existing.clientOperationId === form.clientOperationId;
+      // Idempotency only covers a true retry. Reusing somebody else's
+      // clientPhotoId (or a different operation's) is an ownership conflict,
+      // never a silent hand-back of their file.
+      if (!sameOwner || !sameOperation || existing.category !== 'inspection_photo') {
+        await fs.rm(req.file.path, { force: true });
+        throw new AppError(
+          409,
+          'CONFLICT',
+          'معرّف الصورة مستخدم بالفعل لعملية أو مستخدم آخر — استخدم معرّف صورة جديداً',
+        );
+      }
       await fs.rm(req.file.path, { force: true });
       res.json({
         fileId: existing.fileId,

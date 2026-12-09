@@ -2,7 +2,11 @@ import { Types, type ClientSession, type HydratedDocument } from 'mongoose';
 import type { SyncOperation, SyncOperationResult } from 'shared';
 import { AppError, forbiddenError, notFoundError } from '../middleware/error-handler.js';
 import { HandoverPointModel, type HandoverPointDocument } from '../models/handover-point.model.js';
-import { InspectionRecordModel } from '../models/inspection-record.model.js';
+import {
+  InspectionRecordModel,
+  type InspectionRecordDocument,
+} from '../models/inspection-record.model.js';
+import { ObstacleCodeCounterModel } from '../models/obstacle-code-counter.model.js';
 import {
   ACTIVE_OBSTACLE_STATUSES,
   ObstacleModel,
@@ -11,6 +15,8 @@ import {
 import { StoredFileModel, type StoredFileDocument } from '../models/stored-file.model.js';
 import { runAudited, type AuditActor, type AuditEntryInput } from './audit.service.js';
 import { findLockingPlan } from './handover-dto.js';
+import { withKeyedLock } from './keyed-lock.js';
+import { isDuplicateKeyError, isDuplicateKeyOn } from './mongo-errors.js';
 import { notify, notifyAdmins } from './notification.service.js';
 
 // The offline sync engine (data-model.md §4, research.md §5). One function
@@ -41,9 +47,33 @@ function opResult(
   };
 }
 
-async function resolvePhotos(clientPhotoIds: string[]): Promise<StoredFileDocument[]> {
+/**
+ * Loads the photos an operation references and enforces BOTH ownership keys:
+ * the uploader must be the acting inspector, and the photo must have been
+ * uploaded for the same `clientOperationId`. A cross-user / cross-operation
+ * binding is a hard conflict — never an `awaiting_photos` wait, which would
+ * silently leak somebody else's evidence into this operation later.
+ */
+async function resolvePhotos(
+  clientPhotoIds: string[],
+  op: SyncOperation,
+  actor: SyncActor,
+): Promise<StoredFileDocument[]> {
   if (clientPhotoIds.length === 0) return [];
-  return StoredFileModel.find({ clientPhotoId: { $in: clientPhotoIds } });
+  const photos = await StoredFileModel.find({ clientPhotoId: { $in: clientPhotoIds } });
+  for (const photo of photos) {
+    const sameOwner = photo.uploadedById.toString() === actor.id;
+    const sameOperation =
+      photo.clientOperationId == null || photo.clientOperationId === op.clientOperationId;
+    if (!sameOwner || !sameOperation) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        'إحدى الصور المرفقة لا تخص هذا المستخدم أو هذه العملية — أعد رفع الصورة من الجهاز الذي التقطها',
+      );
+    }
+  }
+  return photos;
 }
 
 async function bindPhotos(
@@ -62,13 +92,42 @@ async function bindPhotos(
 
 async function nextObstacleCode(): Promise<string> {
   const prefix = `OBS-${new Date().getFullYear()}-`;
-  let sequence = (await ObstacleModel.countDocuments({ code: { $regex: `^${prefix}` } })) + 1;
-  while (
-    (await ObstacleModel.exists({ code: `${prefix}${String(sequence).padStart(4, '0')}` })) != null
-  ) {
-    sequence += 1;
+  // Seed/manual rows may already use numbers this year, so the counter is
+  // fast-forwarded to the highest existing sequence with an atomic `$max`
+  // before `$inc` hands out the next number. Both operators are atomic, so
+  // concurrent callers always receive distinct values.
+  const highest = await ObstacleModel.findOne({ code: { $regex: `^${prefix}` } })
+    .sort({ code: -1 })
+    .select('code')
+    .lean();
+  const highestSequence =
+    highest == null ? 0 : Number.parseInt(highest.code.slice(prefix.length), 10) || 0;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await ObstacleCodeCounterModel.findOneAndUpdate(
+        { _id: prefix },
+        { $max: { sequence: highestSequence } },
+        { upsert: true, new: true },
+      );
+      const counter = await ObstacleCodeCounterModel.findOneAndUpdate(
+        { _id: prefix },
+        { $inc: { sequence: 1 } },
+        { new: true },
+      );
+      if (counter != null) {
+        return `${prefix}${String(counter.sequence).padStart(4, '0')}`;
+      }
+    } catch (err) {
+      // Two first-time callers can race on the counter upsert; retry once the
+      // winning document exists.
+      if (!isDuplicateKeyError(err) || attempt === 4) throw err;
+    }
   }
-  return `${prefix}${String(sequence).padStart(4, '0')}`;
+  throw new AppError(
+    500,
+    'INTERNAL_ERROR',
+    'تعذر توليد كود معوق جديد — أعد المحاولة',
+  );
 }
 
 async function countActiveObstacles(pointId: unknown, session?: ClientSession): Promise<number> {
@@ -244,9 +303,16 @@ async function applyInspection(
   }
 
   // Offline `blocked` against an already-`passed` point must NOT silently
-  // regress it: the obstacle waits in `conflict_review` until an admin or
-  // the assigned inspector confirms or discards it.
-  if (point.status === 'passed' && op.result === 'blocked') {
+  // regress it ONLY when the captured revision is stale (baseRevision < the
+  // live revision). A current-revision submission — online or freshly
+  // captured offline — is authoritative and applies normally (data-model §4:
+  // conflict detection is decided strictly by `baseRevision` vs `revision`).
+  if (
+    capturedOffline &&
+    op.baseRevision < point.revision &&
+    point.status === 'passed' &&
+    op.result === 'blocked'
+  ) {
     const draft = requireObstacleDraft(op, point);
     const { record, obstacle } = await runAudited(
       async (session) => {
@@ -483,11 +549,62 @@ async function applyRetest(
   return opResult(op, 'applied', point, obstacle._id.toString());
 }
 
+// Same-instance serialization keyed by `clientOperationId`. Two concurrent
+// POSTs that carry the same operation id (a retry racing its original) queue
+// here: the second one then sees the first's committed record and returns
+// `duplicate_noop` instead of hitting the unique index.
+const syncOperationLocks = new Map<string, Promise<void>>();
+
+async function findExistingRecordWithRetry(
+  clientOperationId: string,
+): Promise<HydratedDocument<InspectionRecordDocument> | null> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const record = await InspectionRecordModel.findOne({ clientOperationId });
+    if (record != null) return record;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return null;
+}
+
 /**
  * Applies one inspection / re-test operation with the full gate chain:
  * idempotency → mandatory-photo gate → Final-Handover lock → conflict rules.
  */
 export async function applySyncOperation(
+  actor: SyncActor,
+  op: SyncOperation,
+  capturedOffline: boolean,
+): Promise<SyncOperationResult> {
+  return withKeyedLock(syncOperationLocks, op.clientOperationId, () =>
+    applySyncOperationGuarded(actor, op, capturedOffline),
+  );
+}
+
+async function applySyncOperationGuarded(
+  actor: SyncActor,
+  op: SyncOperation,
+  capturedOffline: boolean,
+): Promise<SyncOperationResult> {
+  try {
+    return await applySyncOperationInner(actor, op, capturedOffline);
+  } catch (err) {
+    // Cross-process backstop: a concurrent writer already inserted this
+    // operation. Re-read and report a clean duplicate instead of a 500.
+    if (isDuplicateKeyOn(err, 'clientOperationId')) {
+      const existingRecord = await findExistingRecordWithRetry(op.clientOperationId);
+      const point = await HandoverPointModel.findById(op.handoverPointId);
+      if (existingRecord != null && point != null) {
+        const existingObstacle = await ObstacleModel.findOne({
+          clientOperationId: op.clientOperationId,
+        });
+        return opResult(op, 'duplicate_noop', point, existingObstacle?._id.toString());
+      }
+    }
+    throw err;
+  }
+}
+
+async function applySyncOperationInner(
   actor: SyncActor,
   op: SyncOperation,
   capturedOffline: boolean,
@@ -512,7 +629,7 @@ export async function applySyncOperation(
   // (2) Mandatory-photo gate: a `blocked` inspection NEVER commits without
   // its photo evidence, and any referenced photo must already be on the
   // server — otherwise the operation waits (`awaiting_photos`, no writes).
-  const photos = await resolvePhotos(op.clientPhotoIds);
+  const photos = await resolvePhotos(op.clientPhotoIds, op, actor);
   const blockedNeedsPhoto = op.operationType === 'inspection' && op.result === 'blocked';
   if (
     photos.length !== op.clientPhotoIds.length ||

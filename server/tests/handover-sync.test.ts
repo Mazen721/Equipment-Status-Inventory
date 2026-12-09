@@ -314,6 +314,71 @@ describe('offline sync engine outcomes (T055)', () => {
   });
 });
 
+describe('baseRevision two-way conflict gating (BUG-002)', () => {
+  it('applies an ONLINE blocked inspection against a current-revision passed point', async () => {
+    const pointId = await createPoint('HP-T-501');
+    await sync(inspectorToken, [inspectionOp(pointId, 'passed')]).expect(200);
+    const passed = await getPoint(pointId);
+    expect(passed.status).toBe('passed');
+
+    const op = blockedOp(pointId);
+    const clientPhotoId = randomUUID();
+    await uploadPhoto(inspectorToken, clientPhotoId, op.clientOperationId).expect(201);
+
+    const applied = await request(app)
+      .post('/api/inspections')
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .send({
+        ...op,
+        baseRevision: passed.revision,
+        clientPhotoIds: [clientPhotoId],
+      })
+      .expect(200);
+    expect(applied.body.result.outcome).toBe('applied');
+    expect(applied.body.result.pointStatus).toBe('blocked');
+
+    const blockedPoint = await getPoint(pointId);
+    expect(blockedPoint.status).toBe('blocked');
+    expect(blockedPoint.activeObstacles).toHaveLength(1);
+    const { ObstacleModel } = await import('../src/models/obstacle.model.js');
+    expect((await ObstacleModel.findById(applied.body.result.obstacleId))?.status).toBe('open');
+  });
+
+  it('routes an OFFLINE blocked inspection to conflict_review only when baseRevision is stale', async () => {
+    const pointId = await createPoint('HP-T-502');
+    await sync(inspectorToken, [inspectionOp(pointId, 'passed')]).expect(200);
+    const stale = await blockedOpWithPhoto(pointId, inspectorToken);
+
+    const result = await sync(inspectorToken, [{ ...stale, baseRevision: 1 }]).expect(200);
+    expect(result.body.results[0].outcome).toBe('conflict_review_created');
+
+    const point = await getPoint(pointId);
+    expect(point.status).toBe('passed');
+    expect(point.activeObstacles).toHaveLength(0);
+    const { ObstacleModel } = await import('../src/models/obstacle.model.js');
+    expect((await ObstacleModel.findById(result.body.results[0].obstacleId))?.status).toBe(
+      'conflict_review',
+    );
+  });
+
+  it('applies an OFFLINE blocked inspection captured at the current revision', async () => {
+    const pointId = await createPoint('HP-T-503');
+    await sync(inspectorToken, [inspectionOp(pointId, 'passed')]).expect(200);
+    const current = await getPoint(pointId);
+    const currentOp = await blockedOpWithPhoto(pointId, inspectorToken);
+
+    const result = await sync(inspectorToken, [
+      { ...currentOp, baseRevision: current.revision },
+    ]).expect(200);
+    expect(result.body.results[0].outcome).toBe('applied');
+
+    const point = await getPoint(pointId);
+    expect(point.status).toBe('blocked');
+    expect(point.activeObstacles).toHaveLength(1);
+    expect(point.activeObstacles[0].status).toBe('open');
+  });
+});
+
 describe('obstacle re-tests (T055/T058)', () => {
   it('forbids a re-test by a non-assigned inspector, allows the assigned one', async () => {
     const pointId = await createPoint('HP-T-101');
@@ -446,6 +511,101 @@ describe('obstacle re-tests (T055/T058)', () => {
   });
 });
 
+describe('concurrent duplicate sync (BUG-008)', () => {
+  it('returns applied + duplicate_noop with zero 500s when the same operation races', async () => {
+    const pointId = await createPoint('HP-T-801');
+    const op = inspectionOp(pointId, 'passed');
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => sync(inspectorToken, [op])),
+    );
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(['applied', 'duplicate_noop']).toContain(response.body.results[0].outcome);
+    }
+    expect(
+      responses.filter((response) => response.body.results[0].outcome === 'applied'),
+    ).toHaveLength(1);
+
+    const { InspectionRecordModel } = await import('../src/models/inspection-record.model.js');
+    expect(
+      await InspectionRecordModel.countDocuments({ clientOperationId: op.clientOperationId }),
+    ).toBe(1);
+    expect((await getPoint(pointId)).revision).toBe(2);
+  });
+});
+
+describe('concurrent obstacle code allocation (BUG-011)', () => {
+  it('hands out a unique OBS code to every concurrent blocked inspection', async () => {
+    const pointIds: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      pointIds.push(await createPoint(`HP-T-81${index}`));
+    }
+    const ops = await Promise.all(
+      pointIds.map((pointId) => blockedOpWithPhoto(pointId, inspectorToken)),
+    );
+
+    const responses = await Promise.all(ops.map((op) => sync(inspectorToken, [op])));
+    const obstacleIds: string[] = [];
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(response.body.results[0].outcome).toBe('applied');
+      obstacleIds.push(response.body.results[0].obstacleId as string);
+    }
+
+    const { ObstacleModel } = await import('../src/models/obstacle.model.js');
+    const obstacles = await ObstacleModel.find({ _id: { $in: obstacleIds } });
+    expect(obstacles).toHaveLength(5);
+    const codes = obstacles.map((obstacle) => obstacle.code);
+    expect(new Set(codes).size).toBe(5);
+  });
+});
+
+describe('photo ownership binding (BUG-009)', () => {
+  it("rejects reusing another user's / another operation's photo id and never binds it", async () => {
+    const pointId = await createPoint('HP-T-821');
+    const op = blockedOp(pointId);
+    const clientPhotoId = randomUUID();
+
+    await uploadPhoto(inspectorToken, clientPhotoId, op.clientOperationId).expect(201);
+
+    // A second inspector cannot claim the same upload key...
+    await uploadPhoto(otherInspectorToken, clientPhotoId, op.clientOperationId).expect(409);
+    // ...nor can the owner reuse it for a different operation.
+    await uploadPhoto(inspectorToken, clientPhotoId, randomUUID()).expect(409);
+    // ...and the foreign inspector cannot bind it through a sync batch.
+    await sync(otherInspectorToken, [
+      blockedOp(pointId, { clientPhotoIds: [clientPhotoId] }),
+    ]).expect(409);
+
+    // The legitimate owner still applies normally.
+    const applied = await sync(inspectorToken, [{ ...op, clientPhotoIds: [clientPhotoId] }]).expect(
+      200,
+    );
+    expect(applied.body.results[0].outcome).toBe('applied');
+  });
+});
+
+describe('handover point list batching (BUG-013)', () => {
+  it('returns every active obstacle and lock flag from one list request', async () => {
+    const pointId = await createPoint('HP-T-831');
+    const blocked = await blockedOpWithPhoto(pointId, inspectorToken);
+    const applied = await sync(inspectorToken, [blocked]).expect(200);
+    expect(applied.body.results[0].outcome).toBe('applied');
+
+    const list = await request(app)
+      .get(`/api/handover-points?buildingId=${buildingId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const item = (list.body.points as Array<{ id: string; isLocked: boolean; activeObstacles: unknown[] }>).find(
+      (point) => point.id === pointId,
+    );
+    expect(item).toBeDefined();
+    expect(item!.isLocked).toBe(false);
+    expect(item!.activeObstacles).toHaveLength(1);
+  });
+});
+
 describe('handover plans, approval snapshot & locking (T056/T057)', () => {
   it('gates approval below 100% unless exception notes are documented', async () => {
     await createPlan();
@@ -478,6 +638,15 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
     const pointId = await createPoint('HP-T-202');
     const point = await getPoint(pointId);
     expect(point.isLocked).toBe(true);
+
+    const list = await request(app)
+      .get(`/api/handover-points?buildingId=${buildingId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const listed = (list.body.points as Array<{ id: string; isLocked: boolean }>).find(
+      (item) => item.id === pointId,
+    );
+    expect(listed?.isLocked).toBe(true);
 
     const locked = await sync(inspectorToken, [inspectionOp(pointId, 'passed')]).expect(200);
     expect(locked.body.results[0].outcome).toBe('rejected_locked');

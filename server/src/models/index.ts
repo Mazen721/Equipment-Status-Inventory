@@ -12,6 +12,7 @@ export * from './handover-approval-snapshot.model.js';
 export * from './handover-point.model.js';
 export * from './inspection-record.model.js';
 export * from './obstacle.model.js';
+export * from './obstacle-code-counter.model.js';
 export * from './stored-file.model.js';
 export * from './floor-plan.model.js';
 export * from './engineering-document.model.js';
