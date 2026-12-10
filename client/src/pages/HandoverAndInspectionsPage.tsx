@@ -41,6 +41,12 @@ import {
 
 const inputStyle = {
   width: '100%',
+  // R2-009: keep native controls shrinkable inside the modal grid. Without
+  // `min-width: 0` a <select> falls back to the width of its longest option
+  // and overflows the phone; `border-box` keeps padding inside the track.
+  minWidth: 0,
+  maxWidth: '100%',
+  boxSizing: 'border-box',
   padding: '11px 14px',
   borderRadius: 'var(--radius-md)',
   border: '1px solid var(--color-border-strong)',
@@ -382,7 +388,7 @@ function PlansTab({
               ))}
             </select>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+          <div className="modal-grid">
             <div>
               <label style={labelStyle} htmlFor="plan-start">تاريخ البدء *</label>
               <input id="plan-start" required type="date" style={inputStyle} value={form.targetStartDate} onChange={(e) => setForm({ ...form, targetStartDate: e.target.value })} />
@@ -392,7 +398,7 @@ function PlansTab({
               <input id="plan-end" required type="date" style={inputStyle} value={form.targetEndDate} onChange={(e) => setForm({ ...form, targetEndDate: e.target.value })} />
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+          <div className="modal-grid">
             <div>
               <label style={labelStyle} htmlFor="plan-count">عدد النقاط المخطط *</label>
               <input id="plan-count" required type="number" min={0} style={inputStyle} value={form.plannedPointCount} onChange={(e) => setForm({ ...form, plannedPointCount: e.target.value })} />
@@ -743,7 +749,7 @@ function PointsTab({
             <textarea id="point-desc" rows={2} style={inputStyle} value={form.descriptionAr} onChange={(e) => setForm({ ...form, descriptionAr: e.target.value })} />
           </div>
           {editTarget == null && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="modal-grid">
               <div>
                 <label style={labelStyle} htmlFor="point-building">المبنى *</label>
                 <select id="point-building" required style={inputStyle} value={form.buildingId} onChange={(e) => setForm({ ...form, buildingId: e.target.value })}>
@@ -764,7 +770,7 @@ function PointsTab({
               </div>
             </div>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+          <div className="modal-grid">
             <div>
               <label style={labelStyle} htmlFor="point-inspector">المهندس المعيّن</label>
               <select id="point-inspector" style={inputStyle} value={form.assignedInspectorId} onChange={(e) => setForm({ ...form, assignedInspectorId: e.target.value })}>

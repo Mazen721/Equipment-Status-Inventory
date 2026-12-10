@@ -405,7 +405,7 @@ export default function BuildingsAndSpacesPage() {
           })}
         </div>
         {isAdmin && (
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '14px', marginTop: '12px' }}>
+          <label className="checkbox-row" style={{ marginTop: '12px' }}>
             <input
               type="checkbox"
               checked={includeArchived}

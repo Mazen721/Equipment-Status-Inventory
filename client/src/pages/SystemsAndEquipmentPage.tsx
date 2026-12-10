@@ -961,16 +961,16 @@ export default function SystemsAndEquipmentPage({
               </div>
             </div>
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginTop: '12px' }}>
-              <label style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', fontSize: '14px' }}>
+              <label className="checkbox-row">
                 <input type="checkbox" checked={expiredOnly} onChange={(e) => setExpiredOnly(e.target.checked)} />
                 ترخيص منتهٍ فقط
               </label>
-              <label style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', fontSize: '14px' }}>
+              <label className="checkbox-row">
                 <input type="checkbox" checked={expiringSoon} onChange={(e) => setExpiringSoon(e.target.checked)} />
                 ينتهي خلال 30 يوماً
               </label>
               {isAdmin && (
-                <label style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', fontSize: '14px' }}>
+                <label className="checkbox-row">
                   <input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} />
                   إظهار المؤرشفة
                 </label>
@@ -989,6 +989,20 @@ export default function SystemsAndEquipmentPage({
                   accept=".xlsx"
                   aria-label="ملف جرد الأجهزة"
                   onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
+                  style={{
+                    // R2-013: a native file input defaults to ~26px high. Give
+                    // it a full 44px target, 16px text and a shrinkable box so
+                    // it fits the phone width next to the import button.
+                    minHeight: '44px',
+                    width: '100%',
+                    maxWidth: '100%',
+                    boxSizing: 'border-box',
+                    padding: '10px 12px',
+                    fontSize: '16px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--color-border-strong)',
+                    background: '#ffffff',
+                  }}
                 />
                 <button
                   type="button"

@@ -56,7 +56,9 @@ export default function ModalOrSheet({
         style={{
           background: '#ffffff',
           width: '100%',
+          minWidth: 0,
           maxHeight: '90vh',
+          boxSizing: 'border-box',
           overflowY: 'auto',
           borderRadius: '18px 18px 0 0',
           boxShadow: 'var(--shadow-modal)',

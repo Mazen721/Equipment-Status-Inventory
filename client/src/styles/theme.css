@@ -321,6 +321,44 @@ textarea {
   }
 }
 
+/* R2-009 — the sheet panel is a flex child of the full-screen backdrop; without
+   `min-width: 0` its min-content width (long Arabic selects / date inputs)
+   forces the page wider than the phone and pushes the close button off-screen.
+   The mobile cap is 100%; the desktop media query below narrows it to 560px. */
+.modal-panel {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* R2-009 — two-column modal forms collapse to one column when a track cannot
+   hold its content, so date/select inputs never overflow the sheet. */
+.modal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.modal-grid > * {
+  min-width: 0;
+}
+
+/* R2-012 — checkbox filters must expose a ≥44px tappable row on mobile while
+   keeping the visible input comfortably sized. */
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 4px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.checkbox-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
 /* DESIGN.md §10.9 — modal panel centres on desktop. */
 @media (min-width: 768px) {
   .modal-panel {

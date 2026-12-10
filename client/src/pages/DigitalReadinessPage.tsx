@@ -15,6 +15,7 @@ import BidiLtr from '../components/ui/BidiLtr.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import ProgressBar, { type ProgressBarTone } from '../components/ui/ProgressBar.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
+import ReadinessPromptDisclosure from '../components/readiness/ReadinessPromptDisclosure.js';
 import {
   ApiError,
   apiDownload,
@@ -480,24 +481,10 @@ function ReadinessItemCard({
       <p style={{ margin: '10px 0 0', fontSize: '15px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
         {item.promptAr != null && item.promptAr !== '' ? item.promptAr : item.promptEn}
       </p>
-      <button
-        type="button"
-        onClick={() => setPromptOpen((open) => !open)}
-        style={{
-          background: 'none',
-          border: 'none',
-          padding: '4px 0 0',
-          fontSize: '12px',
-          fontWeight: 700,
-          color: 'var(--color-text-secondary)',
-          cursor: 'pointer',
-          fontFamily: 'inherit',
-        }}
-        aria-expanded={promptOpen}
+      <ReadinessPromptDisclosure
+        open={promptOpen}
+        onToggle={() => setPromptOpen((open) => !open)}
       >
-        {promptOpen ? 'إخفاء النص الإنجليزي والمرجع' : 'عرض النص الإنجليزي والمرجع'}
-      </button>
-      {promptOpen && (
         <div style={{ marginTop: '6px', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
           <p dir="ltr" style={{ textAlign: 'left', margin: '0 0 6px' }}>
             {item.promptEn}
@@ -511,7 +498,7 @@ function ReadinessItemCard({
             </p>
           )}
         </div>
-      )}
+      </ReadinessPromptDisclosure>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', marginTop: '8px', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
         <span>
           القيمة المُدخلة: <strong style={{ color: 'var(--color-text-primary)' }}>{item.observedValueText !== '' ? item.observedValueText : '—'}</strong>
