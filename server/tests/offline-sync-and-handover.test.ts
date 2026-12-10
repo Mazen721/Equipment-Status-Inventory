@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { Express } from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runOrphanPhotoSweepJob } from '../src/jobs/scheduler.js';
 import { resolveStoredFilePath } from '../src/middleware/upload.js';
 import { StoredFileModel } from '../src/models/stored-file.model.js';
@@ -200,6 +200,57 @@ describe('orphan photo sweep (T070)', () => {
       .get(`/api/files/${fileId}`)
       .set('Authorization', `Bearer ${inspectorToken}`)
       .expect(200);
+  });
+
+  it('keeps the record and bytes when a sync links the photo mid-sweep (R2-008 race)', async () => {
+    const clientPhotoId = randomUUID();
+    const fileId = await uploadOrphanPhoto(clientPhotoId);
+    await StoredFileModel.collection.updateOne(
+      { fileId },
+      { $set: { createdAt: new Date(Date.now() - 30 * HOUR_MS) } },
+    );
+    const aged = await StoredFileModel.findOne({ fileId });
+    if (aged == null) throw new Error('aged orphan missing');
+    const diskPath = resolveStoredFilePath(aged);
+    expect(existsSync(diskPath)).toBe(true);
+
+    // Deterministically simulate the race: the sweep has already snapshotted
+    // the candidate, and a sync links it immediately before the conditional
+    // delete executes. The old unconditional delete removed record + bytes.
+    const originalFindOneAndDelete = StoredFileModel.findOneAndDelete.bind(StoredFileModel);
+    let raced = false;
+    const spy = vi
+      .spyOn(StoredFileModel, 'findOneAndDelete')
+      .mockImplementation((async (filter: { _id?: unknown }, options?: unknown) => {
+        if (!raced) {
+          raced = true;
+          await StoredFileModel.collection.updateOne(
+            { _id: filter._id },
+            {
+              $set: {
+                isOrphanCandidate: false,
+                linkedEntityType: 'inspection',
+                linkedEntityId: 'inspection:race',
+              },
+            },
+          );
+        }
+        return originalFindOneAndDelete(filter as never, options as never);
+      }) as unknown as typeof StoredFileModel.findOneAndDelete);
+    let swept = -1;
+    try {
+      swept = await runOrphanPhotoSweepJob(new Date());
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(raced).toBe(true);
+    expect(swept).toBe(0);
+    const survivor = await StoredFileModel.findOne({ fileId });
+    expect(survivor).not.toBeNull();
+    expect(survivor?.isOrphanCandidate).toBe(false);
+    expect(survivor?.linkedEntityId).toBe('inspection:race');
+    expect(existsSync(diskPath)).toBe(true);
   });
 
   it('recovers a queued inspection after the sweep purges its photo (client re-upload path)', async () => {

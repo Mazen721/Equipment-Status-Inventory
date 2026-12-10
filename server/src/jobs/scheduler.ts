@@ -108,21 +108,35 @@ export async function runObstacleDeadlineJob(now = new Date()): Promise<{ warned
   return { warned, overdue };
 }
 
-/** Daily: 30-day warranty/licence expiry alerts to admins. */
+/** Daily: warranty/licence expiry alerts (already expired + next 30 days). */
 export async function runLicenseExpiryJob(now = new Date()): Promise<number> {
   const horizon = new Date(now.getTime() + 30 * DAY_MS);
   const expiringItems = await EquipmentItemModel.find({
     isArchived: false,
-    warrantyOrLicenseExpiry: { $gte: now, $lte: horizon },
+    // R2-007: no $gte lower bound — a licence that expired yesterday is still
+    // an active compliance problem and must keep alerting until renewed.
+    warrantyOrLicenseExpiry: { $lte: horizon },
   }).lean();
   let created = 0;
   for (const item of expiringItems) {
+    const expiry = item.warrantyOrLicenseExpiry as Date;
+    const isExpired = expiry.getTime() < now.getTime();
+    // Expired items escalate once per calendar day (not once ever): the
+    // dedupe bucket is today's date, while a future expiry keeps its own
+    // immutable date bucket so the 30-day reminder fires exactly once.
+    const bucket = isExpired ? dateBucket(now) : dateBucket(expiry);
     created += await notifyAdmins({
       kind: 'license_expiring',
-      titleAr: 'ترخيص أو ضمان يقترب من الانتهاء',
-      bodyAr: `البند ${item.itemCode} (${item.description}) ينتهي ضمانه/ترخيصه خلال 30 يوماً.`,
+      titleAr: isExpired
+        ? 'ترخيص أو ضمان صلاحيته منتهية'
+        : 'ترخيص أو ضمان يقترب من الانتهاء',
+      bodyAr: isExpired
+        ? `البند ${item.itemCode} (${item.description}) صلاحية ضمانه/ترخيصه منتهية منذ ${dateBucket(expiry)} — يلزم التجديد.`
+        : `البند ${item.itemCode} (${item.description}) ينتهي ضمانه/ترخيصه خلال 30 يوماً.`,
       linkPath: '/equipment',
-      dedupeKeyPrefix: `license_30d:${item._id.toString()}:${dateBucket(item.warrantyOrLicenseExpiry as Date)}`,
+      dedupeKeyPrefix: isExpired
+        ? `license_expired:${item._id.toString()}:${bucket}`
+        : `license_30d:${item._id.toString()}:${bucket}`,
     });
   }
   return created;
@@ -131,15 +145,27 @@ export async function runLicenseExpiryJob(now = new Date()): Promise<number> {
 /** Every 6h: delete chunked-upload photos still orphaned after 24 hours. */
 export async function runOrphanPhotoSweepJob(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  const orphans = await StoredFileModel.find({
+  // R2-008: take a snapshot of candidate ids, then delete each one with an
+  // atomic conditional filter. A sync can link the photo between the snapshot
+  // and the delete; in that case the filter no longer matches, the DB record
+  // survives, and the bytes must survive with it.
+  const candidates = await StoredFileModel.find({
     isOrphanCandidate: true,
     createdAt: { $lt: cutoff },
-  });
-  for (const orphan of orphans) {
+  }).select('_id');
+  let deleted = 0;
+  for (const candidate of candidates) {
+    const orphan = await StoredFileModel.findOneAndDelete({
+      _id: candidate._id,
+      isOrphanCandidate: true,
+      linkedEntityId: null,
+      createdAt: { $lt: cutoff },
+    });
+    if (orphan == null) continue;
     await fs.rm(resolveStoredFilePath(orphan), { force: true });
-    await orphan.deleteOne();
+    deleted += 1;
   }
-  return orphans.length;
+  return deleted;
 }
 
 /** Every 6h: UPLOAD_DIR quota alert once usage reaches the configured pct. */

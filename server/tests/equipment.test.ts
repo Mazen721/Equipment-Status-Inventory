@@ -448,17 +448,70 @@ describe('Category × Status Summary Matrix (T053)', () => {
 });
 
 describe('Licence-expiry scheduler job (T054 alerts population)', () => {
-  it('creates a deduped admin notification for licences expiring within 30 days', async () => {
+  it('alerts for expired, today and +10d licences daily, and ignores +40d (R2-007)', async () => {
+    const { EquipmentItemModel } = await import('../src/models/equipment-item.model.js');
+    const template = await EquipmentItemModel.findById(expiredLicenseItemId).lean();
+    if (template == null) throw new Error('licence fixture missing');
+
+    const todayExpiry = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await EquipmentItemModel.create([
+      {
+        seedKey: 'R2:licence:today',
+        itemCode: 'EQ-DC-092',
+        mohesrCategory: template.mohesrCategory,
+        buildingId: template.buildingId,
+        systemId: template.systemId,
+        description: 'Backup license (today)',
+        quantity: 1,
+        status: 'operating',
+        isArchived: false,
+        seededFromSource: true,
+        warrantyOrLicenseExpiry: todayExpiry,
+      },
+      {
+        seedKey: 'R2:licence:plus40',
+        itemCode: 'EQ-DC-093',
+        mohesrCategory: template.mohesrCategory,
+        buildingId: template.buildingId,
+        systemId: template.systemId,
+        description: 'Backup license (+40d)',
+        quantity: 1,
+        status: 'operating',
+        isArchived: false,
+        seededFromSource: true,
+        warrantyOrLicenseExpiry: daysFromNow(40),
+      },
+    ]);
+
+    const { NotificationModel } = await import('../src/models/notification.model.js');
+    await NotificationModel.deleteMany({ kind: 'license_expiring' });
+
     const { runLicenseExpiryJob } = await import('../src/jobs/scheduler.js');
     const created = await runLicenseExpiryJob(new Date());
-    expect(created).toBeGreaterThanOrEqual(1);
-    const { NotificationModel } = await import('../src/models/notification.model.js');
+    // One active admin × three due items (expired, today, +10d).
+    expect(created).toBe(3);
+
     const notifications = await NotificationModel.find({ kind: 'license_expiring' });
-    expect(notifications.length).toBeGreaterThanOrEqual(1);
-    expect(notifications[0]?.bodyAr).toContain('EQ-DC-091');
-    // A second run on the same day is deduped by dedupeKey.
-    const secondRun = await runLicenseExpiryJob(new Date());
-    expect(secondRun).toBe(0);
+    const forItem = (code: string) =>
+      notifications.filter((notification) => notification.bodyAr.includes(code));
+
+    // An already-expired licence is included and uses the distinct
+    // "منتهية" wording rather than the 30-day reminder.
+    const expired = forItem('EQ-DC-090');
+    expect(expired).toHaveLength(1);
+    expect(expired[0]!.titleAr).toContain('منتهية');
+    expect(expired[0]!.bodyAr).toContain('منتهية');
+
+    // A licence expiring today and one in +10 days still get the reminder.
+    expect(forItem('EQ-DC-092')).toHaveLength(1);
+    expect(forItem('EQ-DC-092')[0]!.titleAr).not.toContain('منتهية');
+    expect(forItem('EQ-DC-091')).toHaveLength(1);
+
+    // +40 days is outside the horizon and must not alert.
+    expect(forItem('EQ-DC-093')).toHaveLength(0);
+
+    // Expired alerts are deduped per day, not sent again on the next sweep.
+    expect(await runLicenseExpiryJob(new Date())).toBe(0);
   });
 });
 
