@@ -16,6 +16,7 @@ import { handlePhotoUpload, persistUploadedFile } from '../middleware/upload.js'
 import { HandoverPointModel } from '../models/handover-point.model.js';
 import { StoredFileModel } from '../models/stored-file.model.js';
 import type { AuditActor } from '../services/audit.service.js';
+import { recordAuditEntry } from '../services/audit.service.js';
 import {
   applySyncOperation,
   assertRetestAuthorized,
@@ -81,6 +82,20 @@ inspectionsRouter.post('/photos', handlePhotoUpload, async (req, res, next) => {
       clientPhotoId: form.clientPhotoId,
       clientOperationId: form.clientOperationId,
       isOrphanCandidate: true,
+    });
+    // R2-021: one audit entry per newly-created file. The idempotent branch
+    // above returns the existing file without auditing again.
+    await recordAuditEntry({
+      actor: actorOf(authReq),
+      entityType: 'inspection',
+      entityId: stored.fileId,
+      entityCode: form.clientPhotoId,
+      actionAr: 'رُفعت صورة فحص جديدة',
+      tone: 'standard',
+      newState: {
+        clientPhotoId: form.clientPhotoId,
+        clientOperationId: form.clientOperationId,
+      },
     });
     res.status(201).json({
       fileId: stored.fileId,

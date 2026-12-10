@@ -147,6 +147,17 @@ function sync(token: string, operations: SyncOp[]) {
     .send({ operations });
 }
 
+async function markObstacleStatus(
+  obstacleId: string,
+  status: 'in_progress' | 'awaiting_retest',
+): Promise<void> {
+  await request(app)
+    .patch(`/api/obstacles/${obstacleId}/status`)
+    .set('Authorization', `Bearer ${inspectorToken}`)
+    .send({ status })
+    .expect(200);
+}
+
 async function getPoint(pointId: string) {
   const response = await request(app)
     .get(`/api/handover-points/${pointId}`)
@@ -307,6 +318,24 @@ describe('offline sync engine outcomes (T055)', () => {
       .expect(200);
     expect(confirmed.body.obstacle.status).toBe('open');
     expect((await getPoint(pointId)).status).toBe('blocked');
+
+    // R2-026: confirming writes two audit entries — the obstacle and the point.
+    const { AuditEntryModel } = await import('../src/models/audit-entry.model.js');
+    const audits = await AuditEntryModel.find({
+      notes: 'تأكد العطل ميدانياً',
+      entityId: { $in: [obstacle!._id.toString(), pointId] },
+    }).lean();
+    expect(audits).toHaveLength(2);
+    expect(audits.map((entry) => entry.entityType).sort()).toEqual([
+      'handover_point',
+      'obstacle',
+    ]);
+    const pointAudit = audits.find((entry) => entry.entityType === 'handover_point');
+    expect(pointAudit?.previousState).toMatchObject({ status: 'passed' });
+    expect(pointAudit?.newState).toMatchObject({ status: 'blocked' });
+    const beforeRevision = (pointAudit?.previousState as { revision: number }).revision;
+    const afterRevision = (pointAudit?.newState as { revision: number }).revision;
+    expect(afterRevision).toBe(beforeRevision + 1);
   });
 
   it('discarding a conflict review closes the obstacle and keeps the point passed', async () => {
@@ -417,6 +446,7 @@ describe('obstacle re-tests (T055/T058)', () => {
       })
       .expect(403);
 
+    await markObstacleStatus(obstacleId, 'in_progress');
     const retested = await request(app)
       .post(`/api/obstacles/${obstacleId}/retest`)
       .set('Authorization', `Bearer ${inspectorToken}`)
@@ -464,8 +494,9 @@ describe('obstacle re-tests (T055/T058)', () => {
     const secondObstacleId = secondResult.body.results[0].obstacleId as string;
     expect((await getPoint(pointId)).activeObstacles).toHaveLength(2);
 
-    const retest = (obstacleId: string) =>
-      request(app)
+    const retest = async (obstacleId: string) => {
+      await markObstacleStatus(obstacleId, 'in_progress');
+      return request(app)
         .post(`/api/obstacles/${obstacleId}/retest`)
         .set('Authorization', `Bearer ${inspectorToken}`)
         .send({
@@ -476,6 +507,7 @@ describe('obstacle re-tests (T055/T058)', () => {
           clientPhotoIds: [],
         })
         .expect(200);
+    };
 
     await retest(firstObstacleId);
     expect((await getPoint(pointId)).status).toBe('blocked');
@@ -489,6 +521,7 @@ describe('obstacle re-tests (T055/T058)', () => {
     const applied = await sync(inspectorToken, [blocked]).expect(200);
     const obstacleId = applied.body.results[0].obstacleId as string;
 
+    await markObstacleStatus(obstacleId, 'in_progress');
     const retested = await request(app)
       .post(`/api/obstacles/${obstacleId}/retest`)
       .set('Authorization', `Bearer ${inspectorToken}`)
@@ -502,6 +535,51 @@ describe('obstacle re-tests (T055/T058)', () => {
       .expect(200);
     expect(retested.body.obstacle.status).toBe('in_progress');
     expect((await getPoint(pointId)).status).toBe('blocked');
+  });
+
+  it('rejects a re-test of a newly opened obstacle until it has started (R2-016)', async () => {
+    const pointId = await createPoint('HP-T-106');
+    const blocked = await blockedOpWithPhoto(pointId, inspectorToken);
+    const applied = await sync(inspectorToken, [blocked]).expect(200);
+    const obstacleId = applied.body.results[0].obstacleId as string;
+
+    const rejected = await request(app)
+      .post(`/api/obstacles/${obstacleId}/retest`)
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .send({
+        clientOperationId: randomUUID(),
+        baseRevision: 2,
+        result: 'passed',
+        resolutionNotes: 'محاولة إعادة فحص مبكرة',
+        clientPhotoIds: [],
+      })
+      .expect(409);
+    expect(rejected.body.error.code).toBe('CONFLICT');
+    expect(rejected.body.error.messageAr).toContain('قيد المعالجة');
+
+    const { ObstacleModel } = await import('../src/models/obstacle.model.js');
+    expect((await ObstacleModel.findById(obstacleId))?.status).toBe('open');
+    const { InspectionRecordModel } = await import('../src/models/inspection-record.model.js');
+    expect(
+      await InspectionRecordModel.countDocuments({
+        targetObstacleId: obstacleId,
+        inspectionType: 'obstacle_retest',
+      }),
+    ).toBe(0);
+
+    // Forward progression unlocks the re-test.
+    await markObstacleStatus(obstacleId, 'in_progress');
+    await request(app)
+      .post(`/api/obstacles/${obstacleId}/retest`)
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .send({
+        clientOperationId: randomUUID(),
+        baseRevision: 2,
+        result: 'passed',
+        resolutionNotes: 'أُصلح بعد بدء المعالجة',
+        clientPhotoIds: [],
+      })
+      .expect(200);
   });
 
   it('enforces the forward-only obstacle status chain', async () => {
@@ -527,6 +605,54 @@ describe('obstacle re-tests (T055/T058)', () => {
       .send({ status: 'awaiting_retest' })
       .expect(200);
     expect(awaiting.body.obstacle.status).toBe('awaiting_retest');
+  });
+});
+
+describe('handover point map-marker RBAC (R2-017)', () => {
+  it('forbids executive marker mutation and allows admin/inspector', async () => {
+    const pointId = await createPoint('HP-T-901', inspectorId, {
+      buildingId: building2Id,
+      systemId: system2Id,
+    });
+    const marker = { pageNumber: 1, xPercent: 12, yPercent: 34 };
+
+    const forbidden = await request(app)
+      .patch(`/api/handover-points/${pointId}`)
+      .set('Authorization', `Bearer ${executiveToken}`)
+      .send({ mapMarker: marker })
+      .expect(403);
+    expect(forbidden.body.error.code).toBe('FORBIDDEN');
+    expect((await getPoint(pointId)).mapMarker ?? null).toBeNull();
+
+    const inspectorPatch = await request(app)
+      .patch(`/api/handover-points/${pointId}`)
+      .set('Authorization', `Bearer ${inspectorToken}`)
+      .send({ mapMarker: marker })
+      .expect(200);
+    expect(inspectorPatch.body.point.mapMarker).toMatchObject(marker);
+
+    const adminPatch = await request(app)
+      .patch(`/api/handover-points/${pointId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ mapMarker: { ...marker, xPercent: 56 } })
+      .expect(200);
+    expect(adminPatch.body.point.mapMarker.xPercent).toBe(56);
+  });
+});
+
+describe('inspection photo upload auditing (R2-021)', () => {
+  it('audits once per newly created file and not on idempotent retries', async () => {
+    const clientPhotoId = randomUUID();
+    const clientOperationId = randomUUID();
+    const first = await uploadPhoto(inspectorToken, clientPhotoId, clientOperationId).expect(201);
+    const fileId = first.body.fileId as string;
+
+    await uploadPhoto(inspectorToken, clientPhotoId, clientOperationId).expect(200);
+
+    const { AuditEntryModel } = await import('../src/models/audit-entry.model.js');
+    expect(
+      await AuditEntryModel.countDocuments({ entityType: 'inspection', entityId: fileId }),
+    ).toBe(1);
   });
 });
 

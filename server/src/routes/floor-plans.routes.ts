@@ -38,6 +38,7 @@ import { SpaceModel } from '../models/space.model.js';
 import { StoredFileModel, type StoredFileDocument } from '../models/stored-file.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
+import { assertPointUnlocked } from '../services/handover-dto.js';
 import { inspectPlanFile } from '../services/plan-file-inspection.js';
 
 export const floorPlansRouter = Router();
@@ -455,6 +456,12 @@ async function applyMarkerUpdate(
       return;
     }
     case 'handover_point': {
+      const handoverPoint = await HandoverPointModel.findById(update.id);
+      if (handoverPoint == null) throw notFoundError('نقطة الاستلام المطلوبة غير موجودة');
+      // R2-018: Final-Handover locks point markers too. The guard runs inside
+      // the audited mutation/session, so a concurrently approved plan cannot
+      // race a marker move.
+      await assertPointUnlocked(handoverPoint, session);
       const result = await HandoverPointModel.updateOne(
         { _id: update.id },
         { $set: { mapMarker: position, userModifiedAt: now } },

@@ -420,6 +420,47 @@ describe('plan markers (T047)', () => {
       })
       .expect(404);
   });
+
+  it('refuses to move a handover-point marker on a Final-Handover locked scope (R2-018)', async () => {
+    const { HandoverPlanModel } = await import('../src/models/handover-plan.model.js');
+    const { HandoverPointModel } = await import('../src/models/handover-point.model.js');
+    const before = await HandoverPointModel.findById(pointId).lean();
+    const lockingPlan = await HandoverPlanModel.create({
+      buildingId: before!.buildingId,
+      systemId: before!.systemId,
+      targetStartDate: new Date(),
+      targetEndDate: new Date(),
+      plannedPointCount: 1,
+      approvalStatus: 'approved',
+      approvedAt: new Date(),
+    });
+    try {
+      const blocked = await request(app)
+        .patch(`/api/floor-plans/${planId}/markers`)
+        .set('Authorization', `Bearer ${inspectorToken}`)
+        .send({
+          updates: [
+            { kind: 'handover_point', id: pointId, pageNumber: 1, xPercent: 80, yPercent: 80 },
+          ],
+        })
+        .expect(409);
+      expect(blocked.body.error.code).toBe('CONFLICT');
+      const after = await HandoverPointModel.findById(pointId).lean();
+      expect(after?.mapMarker?.xPercent).toBe(before?.mapMarker?.xPercent);
+      expect(after?.mapMarker?.yPercent).toBe(before?.mapMarker?.yPercent);
+
+      // The lock is scoped to handover points: ordinary space markers can move.
+      await request(app)
+        .patch(`/api/floor-plans/${planId}/markers`)
+        .set('Authorization', `Bearer ${inspectorToken}`)
+        .send({
+          updates: [{ kind: 'space', id: spaceId, pageNumber: 1, xPercent: 81, yPercent: 82 }],
+        })
+        .expect(200);
+    } finally {
+      await HandoverPlanModel.deleteOne({ _id: lockingPlan._id });
+    }
+  });
 });
 
 describe('plan revisions (T047, Clarification 3)', () => {

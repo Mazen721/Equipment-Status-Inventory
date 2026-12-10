@@ -5,6 +5,7 @@ import type {
   Obstacle,
 } from 'shared';
 import type { ClientSession } from 'mongoose';
+import { AppError } from '../middleware/error-handler.js';
 import { HandoverPlanModel } from '../models/handover-plan.model.js';
 import type { HandoverPlanDocument } from '../models/handover-plan.model.js';
 import type { HandoverPointDocument } from '../models/handover-point.model.js';
@@ -145,4 +146,31 @@ export async function isPointLocked(point: {
   systemId: { toString(): string };
 }): Promise<boolean> {
   return (await findLockingPlan(point.buildingId.toString(), point.systemId.toString())) != null;
+}
+
+/**
+ * R2-018: shared Final-Handover lock guard used by every mutation surface that
+ * can touch a handover point (point edits and floor-plan marker moves). The
+ * caller may pass the transaction session so the check and the write commit
+ * atomically.
+ */
+export async function assertPointUnlocked(
+  point: {
+    buildingId: { toString(): string };
+    systemId: { toString(): string };
+  },
+  session?: ClientSession,
+): Promise<void> {
+  const lockingPlan = await findLockingPlan(
+    point.buildingId.toString(),
+    point.systemId.toString(),
+    session,
+  );
+  if (lockingPlan != null) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      'هذه النقطة مقفلة باعتماد نهائي — لا يُسمح بأي تعديل عليها',
+    );
+  }
 }

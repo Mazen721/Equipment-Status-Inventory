@@ -30,6 +30,7 @@ import { SystemCategoryModel } from '../models/system-category.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
 import { importHandoverPointsWorkbook } from '../services/excel-handover-points.service.js';
 import {
+  assertPointUnlocked,
   findLockingPlan,
   toHandoverPointDTO,
   toInspectionRecordDTO,
@@ -75,20 +76,6 @@ async function findPointOr404(id: string | string[]): Promise<HydratedDocument<H
   const point = await HandoverPointModel.findById(id);
   if (point == null) throw notFoundError('نقطة الاستلام المطلوبة غير موجودة');
   return point;
-}
-
-async function assertPointUnlocked(point: HandoverPointDocument): Promise<void> {
-  const lockingPlan = await findLockingPlan(
-    point.buildingId.toString(),
-    point.systemId.toString(),
-  );
-  if (lockingPlan != null) {
-    throw new AppError(
-      409,
-      'CONFLICT',
-      'هذه النقطة مقفلة باعتماد نهائي — لا يُسمح بأي تعديل عليها',
-    );
-  }
 }
 
 handoverPointsRouter.get('/', async (req, res, next) => {
@@ -258,7 +245,10 @@ handoverPointsRouter.post('/', requireRole('admin'), async (req, res, next) => {
   }
 });
 
-handoverPointsRouter.patch('/:id', async (req: import('express').Request, res, next) => {
+handoverPointsRouter.patch(
+  '/:id',
+  requireRole('admin', 'inspector'),
+  async (req: import('express').Request, res, next) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const body = updateHandoverPointSchema.parse(req.body);

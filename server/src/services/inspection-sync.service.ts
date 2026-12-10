@@ -464,6 +464,16 @@ async function applyRetest(
   if (obstacle == null || obstacle.handoverPointId.toString() !== point._id.toString()) {
     throw notFoundError('المعوق المستهدف غير موجود على هذه النقطة');
   }
+  if (obstacle.status === 'open') {
+    // R2-016: re-tests are forward-only. An obstacle fresh out of its first
+    // blocked inspection must be acknowledged (in_progress/awaiting_retest)
+    // before it can be re-tested, so the lifecycle can never jump backwards.
+    throw new AppError(
+      409,
+      'CONFLICT',
+      'لا يمكن إعادة فحص معوق جديد قبل بدء معالجته — حدّث حالته إلى «قيد المعالجة» أو «بانتظار إعادة الفحص» أولاً',
+    );
+  }
   if (obstacle.status === 'closed') {
     throw new AppError(409, 'CONFLICT', 'هذا المعوق مغلق بالفعل ولا يقبل إعادة فحص جديدة');
   }
@@ -697,6 +707,9 @@ export async function resolveObstacleConflict(
   if ((await findLockingPlan(point.buildingId.toString(), point.systemId.toString())) != null) {
     throw new AppError(409, 'CONFLICT', 'النقطة مقفلة باعتماد نهائي — لا يمكن حسم المراجعة');
   }
+  // R2-026: capture the point's pre-confirmation state so the audit timeline
+  // records both sides of the confirmed conflict (obstacle + point).
+  const pointBefore = { status: point.status, revision: point.revision };
   await runAudited(
     async (session) => {
       obstacle.conflictResolvedById = new Types.ObjectId(actor.id);
@@ -713,21 +726,39 @@ export async function resolveObstacleConflict(
       }
       await obstacle.save(session ? { session } : undefined);
     },
-    () => [
-      {
-        actor,
-        entityType: 'obstacle',
-        entityId: obstacle._id.toString(),
-        entityCode: obstacle.code,
-        actionAr:
-          decision === 'confirm'
-            ? 'قُبلت مراجعة التعارض — أصبح المعوق مفتوحاً والنقطة «معوق»'
-            : 'رُفضت مراجعة التعارض — أُغلق المعوق وبقيت النقطة «ناجح»',
-        tone: decision === 'confirm' ? 'danger' : 'success',
-        notes: notes.length > 0 ? notes : undefined,
-        newState: { status: obstacle.status, conflictResolution: obstacle.conflictResolution },
-      },
-    ],
+    () => {
+      const entries: AuditEntryInput[] = [
+        {
+          actor,
+          entityType: 'obstacle',
+          entityId: obstacle._id.toString(),
+          entityCode: obstacle.code,
+          actionAr:
+            decision === 'confirm'
+              ? 'قُبلت مراجعة التعارض — أصبح المعوق مفتوحاً والنقطة «معوق»'
+              : 'رُفضت مراجعة التعارض — أُغلق المعوق وبقيت النقطة «ناجح»',
+          tone: decision === 'confirm' ? 'danger' : 'success',
+          notes: notes.length > 0 ? notes : undefined,
+          newState: { status: obstacle.status, conflictResolution: obstacle.conflictResolution },
+        },
+      ];
+      if (decision === 'confirm') {
+        // R2-026: a confirmed conflict flips the point to blocked and bumps its
+        // revision, so it needs its own audit entry with before/after state.
+        entries.push({
+          actor,
+          entityType: 'handover_point',
+          entityId: point._id.toString(),
+          entityCode: point.code,
+          actionAr: 'تغيّرت حالة نقطة الاستلام إلى «معوق» بعد قبول مراجعة التعارض',
+          tone: 'danger',
+          notes: notes.length > 0 ? notes : undefined,
+          previousState: { status: pointBefore.status, revision: pointBefore.revision },
+          newState: { status: point.status, revision: point.revision },
+        });
+      }
+      return entries;
+    },
   );
   return obstacle;
 }
