@@ -187,12 +187,16 @@ describe('readiness checklist parser (T031)', () => {
     }
   });
 
-  it('draws items from sections 1, 2, 3, 4, 6 — section 5 is the university-info block', () => {
-    // Source-document structure: Section 5 carries the 15 university
-    // information fields (parsed into universityInfo), not scored items.
+  it('draws items from all six sections and reproduces the verified 35/63/8/18/7/22 partition', () => {
+    // R2-003: Section 5 is "DATA & INTEGRATION READINESS" and carries the
+    // DI-01…DI-07 items; the SECTION 5 heading is nested in the last table of
+    // section 4, so the parser derives the section from the sub-table code.
     expect(new Set(readiness.items.map((item) => item.sectionNumber))).toEqual(
-      new Set([1, 2, 3, 4, 6]),
+      new Set([1, 2, 3, 4, 5, 6]),
     );
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+    for (const item of readiness.items) counts[item.sectionNumber] += 1;
+    expect(counts).toEqual({ 1: 35, 2: 63, 3: 8, 4: 18, 5: 7, 6: 22 });
     expect(Object.keys(readiness.universityInfo)).toHaveLength(15);
   });
 

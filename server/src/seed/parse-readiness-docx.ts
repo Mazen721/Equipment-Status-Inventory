@@ -58,6 +58,33 @@ const SECTION_TITLES_AR: Record<number, string> = {
   6: 'الحوكمة والامتثال وكوادر تكنولوجيا المعلومات',
 };
 
+// Canonical English section titles. In the source DOCX the SECTION 5 heading
+// sits inside the last table of section 4 (a cell that is not the table's
+// first cell), so heading-based detection alone stamps 5.A/5.B as section 4.
+// The storage sub-table code is authoritative: its leading digit is the
+// section number. Keep the titles here so the English title cannot drift
+// from the item's actual section either.
+const SECTION_TITLES_EN: Record<number, string> = {
+  1: 'DATACENTER CIVIL WORKS, CABLING & NOC/SOC',
+  2: 'ICT INFRASTRUCTURE',
+  3: 'CORE SYSTEMS AVAILABILITY & AI INFRASTRUCTURE',
+  4: 'CYBERSECURITY MATURITY',
+  5: 'DATA & INTEGRATION READINESS',
+  6: 'GOVERNANCE, COMPLIANCE & IT STAFFING',
+};
+
+// The verified 153-item partition of the source document. A parse that does
+// not reproduce it exactly means the document layout changed under the parser
+// and must fail loudly instead of silently mis-seeding the readiness screen.
+const EXPECTED_SECTION_DISTRIBUTION: Record<number, number> = {
+  1: 35,
+  2: 63,
+  3: 8,
+  4: 18,
+  5: 7,
+  6: 22,
+};
+
 // Deterministic live-metric bindings for items whose prompt asks for a count
 // the platform itself tracks (data-model.md §2.10 liveMetricKey).
 const LIVE_METRIC_KEY_BY_CODE: Record<string, ReadinessLiveMetricKey> = {
@@ -286,11 +313,15 @@ export async function parseReadinessDocx(docxPath: string): Promise<ParsedReadin
         throw new Error(`لا توجد ترجمة عربية معتمدة للبند ${code} في readiness-prompts-ar.json`);
       }
       const { response, observedValueText } = splitReadinessResponse(rawResponse);
+      // The leading digit of the canonical storage code is the section the
+      // item belongs to; the heading walk can miss headings nested in a
+      // table cell (the source's SECTION 5 heading is one such case).
+      const sectionNumber = Number(subTableCode[0]) as 1 | 2 | 3 | 4 | 5 | 6;
       items.push({
         code,
-        sectionNumber: currentSection.number,
-        sectionTitleEn: currentSection.titleEn,
-        sectionTitleAr: SECTION_TITLES_AR[currentSection.number] ?? '',
+        sectionNumber,
+        sectionTitleEn: SECTION_TITLES_EN[sectionNumber],
+        sectionTitleAr: SECTION_TITLES_AR[sectionNumber] ?? '',
         subTableIndex: READINESS_SUB_TABLE_INDEX[subTableCode],
         subTableCode,
         subTableTitle,
@@ -309,5 +340,25 @@ export async function parseReadinessDocx(docxPath: string): Promise<ParsedReadin
   if (items.length !== 153) {
     warnings.push(`عدد بنود الجاهزية المستخرجة ${items.length} بدلاً من 153 المتوقعة`);
   }
+
+  // Post-parse integrity gate: every item's section must agree with its
+  // storage sub-table code, and the per-section counts must match the
+  // verified source partition (35/63/8/18/7/22 = 153).
+  for (const item of items) {
+    if (item.sectionNumber !== Number(item.subTableCode[0])) {
+      throw new Error(
+        `القسم ${item.sectionNumber} للبند ${item.code} لا يطابق رمز الجدول ${item.subTableCode}`,
+      );
+    }
+  }
+  for (const [section, expected] of Object.entries(EXPECTED_SECTION_DISTRIBUTION)) {
+    const actual = items.filter((item) => item.sectionNumber === Number(section)).length;
+    if (actual !== expected) {
+      throw new Error(
+        `توزيع بنود القسم ${section} هو ${actual} بدلاً من ${expected} المتوقعة`,
+      );
+    }
+  }
+
   return { universityInfo, generalNotes, signOff, items, warnings };
 }
