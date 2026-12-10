@@ -11,6 +11,7 @@ export type ApiErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'CONFLICT'
+  | 'LOCKED_SCOPE'
   | 'BUSINESS_RULE_VIOLATION'
   | 'RATE_LIMITED'
   | 'PASSWORD_CHANGE_REQUIRED'

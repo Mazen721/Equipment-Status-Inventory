@@ -3,6 +3,7 @@ import type { ClientSession, Types } from 'mongoose';
 import type { HandoverPointImportResult } from 'shared';
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel } from '../models/building.model.js';
+import { HandoverPlanModel } from '../models/handover-plan.model.js';
 import { HandoverPointModel } from '../models/handover-point.model.js';
 import { SpaceModel } from '../models/space.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
@@ -81,6 +82,37 @@ export async function importHandoverPointsWorkbook(
   worksheet.eachRow((row, rowNumber) => {
     if (rowNumber > 1) rows.push({ row, rowNumber });
   });
+
+  // R2-005: an approved plan locks its (building, system) scope against every
+  // point mutation, imports included. Preflight the whole sheet before the
+  // first insert so a locked row can never leave partially-created points
+  // behind (especially on standalone MongoDB, where the audited fallback
+  // cannot roll a transaction back).
+  const approvedPlans = await HandoverPlanModel.find(
+    { approvalStatus: 'approved' },
+    null,
+    session ? { session } : undefined,
+  )
+    .select('buildingId systemId')
+    .lean();
+  const lockedPairs = new Set(
+    approvedPlans.map((plan) => `${plan.buildingId.toString()}:${plan.systemId.toString()}`),
+  );
+  for (const { row } of rows) {
+    const rowBuildingId = buildingIdByCode.get(cellText(row, columns.get('buildingcode')));
+    const rowSystemId = systemIdByCode.get(cellText(row, columns.get('systemcode')));
+    if (
+      rowBuildingId != null &&
+      rowSystemId != null &&
+      lockedPairs.has(`${rowBuildingId.toString()}:${rowSystemId.toString()}`)
+    ) {
+      throw new AppError(
+        409,
+        'LOCKED_SCOPE',
+        'يتضمن الملف صفوفاً في نطاق مقفل باعتماد نهائي — لا يمكن استيراد نقاط إليه',
+      );
+    }
+  }
 
   for (const { row, rowNumber } of rows) {
     const code = cellText(row, columns.get('code'));

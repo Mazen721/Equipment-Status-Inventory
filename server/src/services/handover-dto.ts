@@ -4,6 +4,7 @@ import type {
   InspectionRecord,
   Obstacle,
 } from 'shared';
+import type { ClientSession } from 'mongoose';
 import { HandoverPlanModel } from '../models/handover-plan.model.js';
 import type { HandoverPlanDocument } from '../models/handover-plan.model.js';
 import type { HandoverPointDocument } from '../models/handover-point.model.js';
@@ -126,12 +127,17 @@ export function toInspectionRecordDTO(record: InspectionRecordDocument): Inspect
 export async function findLockingPlan(
   buildingId: string,
   systemId: string,
+  session?: ClientSession,
 ): Promise<HandoverPlanDocument | null> {
-  return HandoverPlanModel.findOne({
-    buildingId,
-    systemId,
-    approvalStatus: 'approved',
-  });
+  return HandoverPlanModel.findOne(
+    {
+      buildingId,
+      systemId,
+      approvalStatus: 'approved',
+    },
+    null,
+    session ? { session } : undefined,
+  );
 }
 
 export async function isPointLocked(point: {

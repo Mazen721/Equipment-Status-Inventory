@@ -204,6 +204,21 @@ handoverPointsRouter.post('/', requireRole('admin'), async (req, res, next) => {
     }
     const point = await runAudited(
       async (session) => {
+        // The approved-plan lock must be enforced inside the same audited
+        // transaction as the insert: a plan approved concurrently must never
+        // slip a new point into a locked (building, system) scope.
+        const lockingPlan = await findLockingPlan(
+          body.buildingId,
+          body.systemId,
+          session ?? undefined,
+        );
+        if (lockingPlan != null) {
+          throw new AppError(
+            409,
+            'CONFLICT',
+            'هذا النطاق مقفل باعتماد نهائي — لا يمكن إضافة نقطة استلام جديدة',
+          );
+        }
         const [created] = await HandoverPointModel.create(
           [
             {

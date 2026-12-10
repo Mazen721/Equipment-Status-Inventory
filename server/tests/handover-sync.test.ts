@@ -21,8 +21,11 @@ let otherInspectorToken: string;
 let executiveToken: string;
 let adminId: string;
 let inspectorId: string;
+let lockedPointId: string;
 let buildingId: string;
 let systemId: string;
+let building2Id: string;
+let system2Id: string;
 let vendorId: string;
 
 const PNG_BYTES = Buffer.from(
@@ -38,14 +41,18 @@ async function login(username: string): Promise<string> {
   return response.body.token as string;
 }
 
-async function createPoint(code: string, assignedInspector: string | null = inspectorId): Promise<string> {
+async function createPoint(
+  code: string,
+  assignedInspector: string | null = inspectorId,
+  scope: { buildingId?: string; systemId?: string } = {},
+): Promise<string> {
   const response = await request(app)
     .post('/api/handover-points')
     .set('Authorization', `Bearer ${adminToken}`)
     .send({
       code,
-      buildingId,
-      systemId,
+      buildingId: scope.buildingId ?? buildingId,
+      systemId: scope.systemId ?? systemId,
       titleAr: `نقطة ${code}`,
       descriptionAr: 'نقطة فحص للاختبار',
       assignedInspectorId: assignedInspector,
@@ -184,6 +191,18 @@ beforeAll(async () => {
     domainGroup: 'low_current', isActive: true,
   });
   systemId = system._id.toString();
+  // A second, never-approved scope so import/mutation tests can run after the
+  // G/ACS plan is approved without tripping the R2-004/R2-005 lock.
+  const building2 = await BuildingModel.create({
+    code: 'G2', nameAr: 'مبنى ثانٍ', nameEn: 'Second', facultyAr: 'الطب',
+    isOutdoorZone: false, fiberConnectivity: 'single_path', mdfCount: 1, sortOrder: 8,
+  });
+  building2Id = building2._id.toString();
+  const system2 = await SystemCategoryModel.create({
+    code: 'ACS2', nameAr: 'نظام ثانٍ', shortToken: 'ACS2',
+    domainGroup: 'low_current', isActive: true,
+  });
+  system2Id = system2._id.toString();
   const vendor = await VendorModel.create({
     code: 'TELETECH', name: 'Teletech', assignedSystemCodes: ['ACS'],
     contactEngineerName: 'مهندس المقاول', phone: '01000000000', email: 'vendor@example.com', isActive: true,
@@ -610,6 +629,9 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
   it('gates approval below 100% unless exception notes are documented', async () => {
     await createPlan();
     const pendingPointId = await createPoint('HP-T-201');
+    // Create the point used by the lock assertions BEFORE approval; after
+    // approval the same scope is locked and creation must be rejected.
+    lockedPointId = await createPoint('HP-T-202');
     const plans = await request(app)
       .get('/api/handover-plans')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -635,7 +657,7 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
   });
 
   it('locks points after approval: sync is rejected_locked and PATCH returns 409', async () => {
-    const pointId = await createPoint('HP-T-202');
+    const pointId = lockedPointId;
     const point = await getPoint(pointId);
     expect(point.isLocked).toBe(true);
 
@@ -657,6 +679,25 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ titleAr: 'عنوان جديد' })
       .expect(409);
+
+    // R2-004: creating a new point inside the locked scope must be rejected
+    // inside the audited transaction and leave the collection unchanged.
+    const { HandoverPointModel } = await import('../src/models/handover-point.model.js');
+    const beforeCount = await HandoverPointModel.countDocuments({ buildingId, systemId });
+    const createAttempt = await request(app)
+      .post('/api/handover-points')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: 'HP-T-203',
+        buildingId,
+        systemId,
+        titleAr: 'نقطة داخل نطاق مقفل',
+        descriptionAr: '',
+      })
+      .expect(409);
+    expect(createAttempt.body.error.code).toBe('CONFLICT');
+    expect(await HandoverPointModel.countDocuments({ buildingId, systemId })).toBe(beforeCount);
+    expect(await HandoverPointModel.countDocuments({ code: 'HP-T-203' })).toBe(0);
   });
 
   it('keeps the snapshot frozen while exception notes append to it', async () => {
@@ -715,8 +756,8 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('points');
     sheet.addRow(['code', 'titleAr', 'buildingCode', 'systemCode', 'responsibleVendorCode']);
-    sheet.addRow(['HP-T-301', 'نقطة مستوردة', 'G', 'ACS', 'TELETECH']);
-    sheet.addRow(['HP-T-302', 'نقطة بمبنى غير معروف', 'ZZ', 'ACS', 'TELETECH']);
+    sheet.addRow(['HP-T-301', 'نقطة مستوردة', 'G2', 'ACS2', 'TELETECH']);
+    sheet.addRow(['HP-T-302', 'نقطة بمبنى غير معروف', 'ZZ', 'ACS2', 'TELETECH']);
     const buffer = await workbook.xlsx.writeBuffer();
 
     const response = await request(app)
@@ -729,8 +770,33 @@ describe('handover plans, approval snapshot & locking (T056/T057)', () => {
     expect(response.body.result.rowErrors[0].rowNumber).toBe(3);
   });
 
+  // R2-005 regression: an import that touches an approved (locked) scope must
+  // fail as a whole before any insert, including rows that target unlocked
+  // scopes, so a failed import can never leave partial points behind.
+  it('rejects an import touching a locked scope with 409 LOCKED_SCOPE and creates nothing', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('points');
+    sheet.addRow(['code', 'titleAr', 'buildingCode', 'systemCode', 'responsibleVendorCode']);
+    sheet.addRow(['HP-T-303', 'صف في نطاق مقفل', 'G', 'ACS', 'TELETECH']);
+    sheet.addRow(['HP-T-304', 'صف في نطاق مفتوح', 'G2', 'ACS2', 'TELETECH']);
+    const buffer = await workbook.xlsx.writeBuffer();
+
+    const response = await request(app)
+      .post('/api/handover-points/import-excel')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .attach('file', Buffer.from(buffer), 'points-locked.xlsx')
+      .expect(409);
+    expect(response.body.error.code).toBe('LOCKED_SCOPE');
+
+    const { HandoverPointModel } = await import('../src/models/handover-point.model.js');
+    expect(await HandoverPointModel.countDocuments({ code: { $in: ['HP-T-303', 'HP-T-304'] } })).toBe(0);
+  });
+
   it('blocks executives from submitting inspections', async () => {
-    const pointId = await createPoint('HP-T-401');
+    const pointId = await createPoint('HP-T-401', null, {
+      buildingId: building2Id,
+      systemId: system2Id,
+    });
     await sync(executiveToken, [inspectionOp(pointId, 'passed')]).expect(403);
   });
 });
