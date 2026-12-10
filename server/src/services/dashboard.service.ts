@@ -18,6 +18,7 @@ import { ReadinessItemModel } from '../models/readiness-item.model.js';
 import { SpaceModel, type SpaceDocument } from '../models/space.model.js';
 import { SystemCategoryModel, type SystemCategoryDocument } from '../models/system-category.model.js';
 import { VendorModel, type VendorDocument } from '../models/vendor.model.js';
+import { computePlanDelay } from './plan-delay.js';
 
 const DAY_MS = 86_400_000;
 const ALERT_WINDOW_DAYS = 30;
@@ -28,9 +29,10 @@ const MATRIX_SYSTEM_ORDER = [
   'CCTV',
   'ACS',
   'FAS',
+  'PA_AV',
+  'WIFI',
   'UPS',
   'BMS',
-  'PA_AV',
   'IP_TELEPHONY',
   'NETWORK_DC',
 ] as const;
@@ -340,23 +342,72 @@ async function planAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert[]>
     BuildingModel.find({ isArchived: false }).select('code').lean(),
     SystemCategoryModel.find().select('code').lean(),
   ]);
+  if (plans.length === 0) return [];
   const buildingCodeById = new Map(buildings.map((b) => [b._id.toString(), b.code]));
   const systemCodeById = new Map(systems.map((s) => [s._id.toString(), s.code]));
-  return plans.map((plan) => {
+  // R2-024: derive the dashboard's delay flag from the same shared rule the
+  // Handover Plans list uses (raw counts + calendar-day boundary). Without
+  // this, a plan that is past its target date but has actually finished every
+  // point is still advertised here as "overdue", contradicting the list.
+  const scopeCounts = await HandoverPointModel.aggregate<{
+    _id: { buildingId: unknown; systemId: unknown };
+    total: number;
+    passed: number;
+  }>([
+    {
+      $match: {
+        isArchived: false,
+        $or: plans.map((plan) => ({
+          buildingId: plan.buildingId,
+          systemId: plan.systemId,
+        })),
+      },
+    },
+    {
+      $group: {
+        _id: { buildingId: '$buildingId', systemId: '$systemId' },
+        total: { $sum: 1 },
+        passed: { $sum: { $cond: [{ $eq: ['$status', 'passed'] }, 1, 0] } },
+      },
+    },
+  ]);
+  const countsByScope = new Map(
+    scopeCounts.map((group) => [
+      `${String(group._id.buildingId)}:${String(group._id.systemId)}`,
+      { total: group.total, passed: group.passed },
+    ]),
+  );
+  const alerts: DashboardAlert[] = [];
+  for (const plan of plans) {
+    const counts = countsByScope.get(
+      `${plan.buildingId.toString()}:${plan.systemId.toString()}`,
+    ) ?? { total: 0, passed: 0 };
+    // Fully-passed plans need no deadline alert at all, even past their target
+    // date: the list reports them as not delayed, so the dashboard stays silent.
+    if (counts.total > 0 && counts.passed >= counts.total) continue;
     const daysRemaining = daysRemainingUntil(plan.targetEndDate, now);
-    return {
-      kind: 'plan_deadline' as const,
+    const isDelayed = computePlanDelay({
+      approvalStatus: plan.approvalStatus,
+      targetEndDate: plan.targetEndDate,
+      totalPoints: counts.total,
+      passedPoints: counts.passed,
+      now,
+    });
+    // Only a plan the shared rule calls delayed may use overdue wording.
+    const isOverdue = isDelayed && daysRemaining < 0;
+    alerts.push({
+      kind: 'plan_deadline',
       labelAr: `موعد استلام يقترب — مبنى ${buildingCodeById.get(plan.buildingId.toString()) ?? ''} / ${systemCodeById.get(plan.systemId.toString()) ?? ''}`,
-      detailAr:
-        daysRemaining < 0
-          ? 'تجاوزت خطة الاستلام تاريخ الانتهاء المستهدف دون اعتماد نهائي'
-          : 'خطة الاستلام لم تُعتمد نهائياً بعد وموعد انتهائها المستهدف يقترب',
+      detailAr: isOverdue
+        ? 'تجاوزت خطة الاستلام تاريخ الانتهاء المستهدف دون اعتماد نهائي'
+        : 'خطة الاستلام لم تُعتمد نهائياً بعد وموعد انتهائها المستهدف يقترب',
       dueDate: plan.targetEndDate,
       daysRemaining,
       relatedEntityId: plan._id.toString(),
       linkPath: '/handover',
-    };
-  });
+    });
+  }
+  return alerts;
 }
 
 async function applyAlerts(

@@ -392,6 +392,68 @@ describe('executive dashboard overview (T038)', () => {
     expect(overview.alerts.map((alert) => alert.daysRemaining)).toEqual([-5, -3, 2, 5, 10, 15]);
   });
 
+  it('agrees with the plans list on which past-due plans are delayed (R2-024)', async () => {
+    const { BuildingModel } = await import('../src/models/building.model.js');
+    const { SystemCategoryModel } = await import('../src/models/system-category.model.js');
+    const { HandoverPlanModel } = await import('../src/models/handover-plan.model.js');
+    const { HandoverPointModel } = await import('../src/models/handover-point.model.js');
+    const [buildingA, buildingG, cabling] = await Promise.all([
+      BuildingModel.findOne({ code: 'A' }),
+      BuildingModel.findOne({ code: 'G' }),
+      SystemCategoryModel.findOne({ code: 'CABLING_DUCTS' }),
+    ]);
+
+    // Past due but 100% complete: the list says not delayed, so the dashboard
+    // must not raise an overdue plan alert for it.
+    const completePlan = await HandoverPlanModel.create({
+      buildingId: buildingA!._id,
+      systemId: cabling!._id,
+      targetStartDate: daysFromNow(-30),
+      targetEndDate: daysFromNow(-5),
+      plannedPointCount: 1,
+      approvalStatus: 'in_progress',
+    });
+    // Past due with an unfinished point: delayed on both surfaces.
+    await HandoverPointModel.create({
+      code: 'P-G-CABLING-DELAYED',
+      buildingId: buildingG!._id,
+      systemId: cabling!._id,
+      titleAr: 'نقطة متأخرة',
+      status: 'pending',
+    });
+    const delayedPlan = await HandoverPlanModel.create({
+      buildingId: buildingG!._id,
+      systemId: cabling!._id,
+      targetStartDate: daysFromNow(-30),
+      targetEndDate: daysFromNow(-5),
+      plannedPointCount: 1,
+      approvalStatus: 'in_progress',
+    });
+
+    const overview = await fetchOverview(adminToken);
+    const alertsFor = (planId: { toString(): string }) =>
+      overview.alerts.filter((alert) => alert.relatedEntityId === planId.toString());
+    expect(alertsFor(completePlan._id)).toHaveLength(0);
+    const delayedAlerts = alertsFor(delayedPlan._id);
+    expect(delayedAlerts).toHaveLength(1);
+    expect(delayedAlerts[0]!.detailAr).toContain('تجاوزت');
+
+    const list = await request(app)
+      .get('/api/handover-plans')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const byId = new Map(
+      (list.body.plans as Array<{ id: string; isDelayed: boolean; completionPct: number }>).map(
+        (plan) => [plan.id, plan],
+      ),
+    );
+    expect(byId.get(completePlan._id.toString())).toMatchObject({
+      isDelayed: false,
+      completionPct: 100,
+    });
+    expect(byId.get(delayedPlan._id.toString())).toMatchObject({ isDelayed: true });
+  });
+
   it('scores readiness sections with na items outside the denominator', async () => {
     const overview = await fetchOverview(adminToken);
     const section = (number: number) =>

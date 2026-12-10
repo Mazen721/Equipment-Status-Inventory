@@ -31,6 +31,7 @@ import { UserModel } from '../models/user.model.js';
 import { VendorModel } from '../models/vendor.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
 import { toHandoverPlanDTO } from '../services/handover-dto.js';
+import { computePlanDelay } from '../services/plan-delay.js';
 
 export const handoverPlansRouter = Router();
 
@@ -56,10 +57,14 @@ async function toListItem(plan: HandoverPlanDocument): Promise<HandoverPlanListI
   const totalPoints = points.length;
   const passedPoints = points.filter((point) => point.status === 'passed').length;
   const completionPct = totalPoints === 0 ? 0 : Math.round((passedPoints / totalPoints) * 100);
-  const isDelayed =
-    plan.approvalStatus !== 'approved' &&
-    plan.targetEndDate.getTime() < Date.now() &&
-    completionPct < 100;
+  // R2-014: deliberately use the raw counts, not completionPct. 199/200 rounds
+  // to 100 but is still unfinished, so the plan must remain delayed.
+  const isDelayed = computePlanDelay({
+    approvalStatus: plan.approvalStatus,
+    targetEndDate: plan.targetEndDate,
+    totalPoints,
+    passedPoints,
+  });
   return { ...toHandoverPlanDTO(plan), totalPoints, passedPoints, completionPct, isDelayed };
 }
 

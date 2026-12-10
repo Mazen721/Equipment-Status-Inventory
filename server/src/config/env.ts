@@ -23,6 +23,9 @@ const envSchema = z.object({
   SEED_DEMO_USERS: booleanFromEnv.default(false),
   ENABLE_DEMO_LOGIN: booleanFromEnv.default(false),
   SCHEDULER_ENABLED: booleanFromEnv.default(true),
+  // R2-015: all deadline comparisons are done on calendar dates in this
+  // business timezone, never on raw UTC instants.
+  PLAN_DEADLINE_TIME_ZONE: z.string().min(1).default('Africa/Cairo'),
 });
 
 export interface ServerEnv {
@@ -41,6 +44,7 @@ export interface ServerEnv {
   seedDemoUsers: boolean;
   enableDemoLogin: boolean;
   schedulerEnabled: boolean;
+  planDeadlineTimeZone: string;
 }
 
 function parseEnv(source: NodeJS.ProcessEnv): ServerEnv {
@@ -66,6 +70,7 @@ function parseEnv(source: NodeJS.ProcessEnv): ServerEnv {
     seedDemoUsers: parsed.SEED_DEMO_USERS,
     enableDemoLogin: parsed.ENABLE_DEMO_LOGIN,
     schedulerEnabled: parsed.SCHEDULER_ENABLED,
+    planDeadlineTimeZone: parsed.PLAN_DEADLINE_TIME_ZONE,
   };
 }
 
