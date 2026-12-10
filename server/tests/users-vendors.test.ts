@@ -163,6 +163,32 @@ describe('internal staff management (T036)', () => {
     expect(update.newState.passwordHash).toBeUndefined();
   });
 
+  it('refuses admin self-deactivation and demoting the last active admin (R2-006)', async () => {
+    const { UserModel } = await import('../src/models/user.model.js');
+    const admin = await UserModel.findOne({ username: 'gov-admin' });
+    if (admin == null) throw new Error('admin fixture missing');
+
+    const selfDeactivate = await request(app)
+      .patch(`/api/users/${admin._id.toString()}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false })
+      .expect(403);
+    expect(selfDeactivate.body.error.code).toBe('FORBIDDEN');
+
+    // The same admin is the only active admin, so demoting them must be
+    // rejected before the audit write (409 CONFLICT).
+    const demote = await request(app)
+      .patch(`/api/users/${admin._id.toString()}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ role: 'inspector' })
+      .expect(409);
+    expect(demote.body.error.code).toBe('CONFLICT');
+
+    const unchanged = await UserModel.findById(admin._id).lean();
+    expect(unchanged?.role).toBe('admin');
+    expect(unchanged?.isActive).toBe(true);
+  });
+
   it('returns 404 for an unknown user id', async () => {
     await request(app)
       .patch(`/api/users/${new mongoose.Types.ObjectId().toString()}`)

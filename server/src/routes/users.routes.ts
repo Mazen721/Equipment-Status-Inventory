@@ -154,6 +154,37 @@ usersRouter.patch(
       const patch = updateUserSchema.parse(req.body);
       const user = await UserModel.findById(req.params.id);
       if (user == null) throw notFoundError('المستخدم المطلوب غير موجود');
+
+      // R2-006: an admin can never lock themselves out, and the platform must
+      // always keep at least one active admin. These guards run before any
+      // mutation so the audit trail never records an impossible state.
+      const isSelf = user._id.toString() === authReq.user.id;
+      if (isSelf && patch.isActive === false) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'لا يمكنك إيقاف حسابك الحالي — اطلب من مدير نظام آخر إيقافه',
+        );
+      }
+      const demotesAdmin = patch.role !== undefined && patch.role !== 'admin';
+      const deactivatesAdmin = patch.isActive === false;
+      const removesActiveAdmin =
+        user.role === 'admin' && user.isActive && (demotesAdmin || deactivatesAdmin);
+      if (removesActiveAdmin) {
+        const otherActiveAdmins = await UserModel.countDocuments({
+          role: 'admin',
+          isActive: true,
+          _id: { $ne: user._id },
+        });
+        if (otherActiveAdmins === 0) {
+          throw new AppError(
+            409,
+            'CONFLICT',
+            'لا يمكن إيقاف أو خفض آخر مدير نظام نشط — عيّن مديراً آخر أولاً',
+          );
+        }
+      }
+
       const previousState = auditSnapshotOf(user);
       const updated = await runAudited(
         async (session) => {

@@ -136,6 +136,18 @@ export default function VendorsAndUsersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // R2-006: mirror the server's self/last-active-admin guards so the UI never
+  // offers an action that the API must reject.
+  const selfId = user?.id ?? null;
+  const activeAdminCount = users.filter(
+    (staff) => staff.role === 'admin' && staff.isActive,
+  ).length;
+  const editingUser =
+    userForm?.id != null ? users.find((staff) => staff.id === userForm.id) : undefined;
+  const editingSelf = userForm?.id != null && userForm.id === selfId;
+  const editingLastActiveAdmin =
+    editingUser?.role === 'admin' && editingUser.isActive && activeAdminCount <= 1;
+
   const reload = useCallback(async () => {
     try {
       const vendorsResponse = await apiGet<{ vendors: VendorListItem[] }>('/vendors');
@@ -198,6 +210,14 @@ export default function VendorsAndUsersPage() {
   async function submitUserForm(event: FormEvent) {
     event.preventDefault();
     if (userForm == null) return;
+    if (userForm.id != null && userForm.id === selfId && !userForm.isActive) {
+      setFormError('لا يمكنك إيقاف حسابك الحالي — اطلب من مدير نظام آخر إيقافه');
+      return;
+    }
+    if (editingLastActiveAdmin && userForm.role !== 'admin') {
+      setFormError('لا يمكن خفض آخر مدير نظام نشط — عيّن مديراً آخر أولاً');
+      return;
+    }
     setFormError(null);
     setIsSubmitting(true);
     try {
@@ -530,6 +550,7 @@ export default function VendorsAndUsersPage() {
               <select
                 style={inputStyle}
                 value={userForm.role}
+                disabled={editingLastActiveAdmin}
                 onChange={(e) => setUserForm({ ...userForm, role: e.target.value as UserRole })}
               >
                 {(Object.keys(USER_ROLE_LABELS_AR) as UserRole[]).map((role) => (
@@ -538,15 +559,43 @@ export default function VendorsAndUsersPage() {
                   </option>
                 ))}
               </select>
+              {editingLastActiveAdmin && (
+                <p
+                  style={{
+                    margin: '6px 0 0',
+                    fontSize: '13px',
+                    color: 'var(--color-danger-fg)',
+                  }}
+                >
+                  هذا آخر مدير نظام نشط — لا يمكن تغيير دوره قبل تعيين مدير آخر.
+                </p>
+              )}
             </Field>
             <Field labelAr="الهاتف">
               <input style={inputStyle} value={userForm.phone} onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} dir="ltr" />
             </Field>
             {userForm.id != null && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', marginBottom: '16px' }}>
-                <input type="checkbox" checked={userForm.isActive} onChange={(e) => setUserForm({ ...userForm, isActive: e.target.checked })} />
-                الحساب نشط (إيقافه يمنع الدخول فوراً)
-              </label>
+              <>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', marginBottom: '6px' }}>
+                  <input
+                    type="checkbox"
+                    checked={userForm.isActive}
+                    disabled={editingSelf || editingLastActiveAdmin}
+                    onChange={(e) => setUserForm({ ...userForm, isActive: e.target.checked })}
+                  />
+                  الحساب نشط (إيقافه يمنع الدخول فوراً)
+                </label>
+                {editingSelf && (
+                  <p style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--color-danger-fg)' }}>
+                    لا يمكنك إيقاف حسابك الحالي — يُدار ذلك من مدير نظام آخر.
+                  </p>
+                )}
+                {editingLastActiveAdmin && !editingSelf && (
+                  <p style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--color-danger-fg)' }}>
+                    هذا آخر مدير نظام نشط — لا يمكن إيقافه قبل تعيين مدير آخر.
+                  </p>
+                )}
+              </>
             )}
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={isSubmitting}>
               {isSubmitting ? 'جارٍ الحفظ…' : 'حفظ'}
