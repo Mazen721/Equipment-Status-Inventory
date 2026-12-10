@@ -86,11 +86,23 @@ describe('auth (T016/T023)', () => {
       .expect(403);
     expect(blocked.body.error.code).toBe('PASSWORD_CHANGE_REQUIRED');
 
+    const { AuditEntryModel } = await import('../src/models/audit-entry.model.js');
+    const auditCountBefore = await AuditEntryModel.countDocuments({
+      entityType: 'auth',
+      actionAr: 'تغيير كلمة المرور',
+    });
     await request(app)
       .post('/api/auth/change-password')
       .set('Authorization', `Bearer ${freshToken}`)
       .send({ currentPassword: 'Fresh@12345', newPassword: 'Fresh@67890' })
       .expect(200);
+    // R2-019: the password write and its audit entry go through runAudited.
+    expect(
+      await AuditEntryModel.countDocuments({
+        entityType: 'auth',
+        actionAr: 'تغيير كلمة المرور',
+      }),
+    ).toBe(auditCountBefore + 1);
     await request(app)
       .get('/api/notifications')
       .set('Authorization', `Bearer ${freshToken}`)

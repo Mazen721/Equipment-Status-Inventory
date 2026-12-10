@@ -11,7 +11,7 @@ import {
 } from '../middleware/auth.js';
 import { AppError, unauthorizedError } from '../middleware/error-handler.js';
 import { UserModel } from '../models/user.model.js';
-import { recordAuditEntry } from '../services/audit.service.js';
+import { recordAuditEntry, runAudited } from '../services/audit.service.js';
 import { countUnreadNotifications } from '../services/notification.service.js';
 
 export const authRouter = Router();
@@ -97,17 +97,27 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
     if (user == null || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
       throw unauthorizedError('كلمة المرور الحالية غير صحيحة');
     }
-    user.passwordHash = await bcrypt.hash(newPassword, 10);
-    user.mustChangePassword = false;
-    await user.save();
-    await recordAuditEntry({
-      actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
-      entityType: 'auth',
-      entityId: user._id.toString(),
-      entityCode: user.username,
-      actionAr: 'تغيير كلمة المرور',
-      tone: 'success',
-    });
+    const newPasswordHash = await bcrypt.hash(newPassword, 10);
+    // R2-019: the credential write and its audit entry are one audited unit of
+    // work. On standalone instances the outbox fallback (R2-020) keeps the
+    // audit intent durable instead of silently dropping it.
+    await runAudited(
+      async (session) => {
+        user.passwordHash = newPasswordHash;
+        user.mustChangePassword = false;
+        await user.save(session ? { session } : undefined);
+      },
+      () => [
+        {
+          actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
+          entityType: 'auth',
+          entityId: user._id.toString(),
+          entityCode: user.username,
+          actionAr: 'تغيير كلمة المرور',
+          tone: 'success',
+        },
+      ],
+    );
     res.json({ user: toUserDTO(user) });
   } catch (err) {
     next(err);
