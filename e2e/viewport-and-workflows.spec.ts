@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type ConsoleMessage, type Page, type Response } from '@playwright/test';
 import {
   ADMIN_PASSWORD,
   API_BASE,
@@ -245,6 +245,227 @@ test.describe('route matrix, shell rules and brand (admin)', () => {
     await expect(page.locator('select[aria-label="تصفية بالنظام"]')).toHaveValue(
       scope.systemId,
     );
+  });
+
+  // R2-009 regression gate: both handover modals must fit the phone, keep the
+  // close button inside the viewport, and leave all form controls at >=16px.
+  test('R2-009: point and plan sheets fit the mobile viewport and close cleanly', async (
+    {},
+    testInfo,
+  ) => {
+    test.skip(!testInfo.project.name.startsWith('mobile'), 'mobile gate only');
+
+    const assertSheetFits = async (label: string) => {
+      const dialog = page.getByRole('dialog');
+      await expect(dialog, label).toBeVisible();
+      const panel = await dialog.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+          left: rect.left,
+          right: rect.right,
+        };
+      });
+      expect(panel.scrollWidth, `${label} panel overflow`).toBeLessThanOrEqual(
+        panel.clientWidth,
+      );
+      expect(panel.left, `${label} panel left`).toBeGreaterThanOrEqual(-0.5);
+      const viewport = page.viewportSize();
+      if (viewport == null) throw new Error('no viewport');
+      expect(panel.right, `${label} panel right`).toBeLessThanOrEqual(viewport.width + 0.5);
+
+      const closeBox = await page.getByRole('button', { name: 'إغلاق' }).boundingBox();
+      if (closeBox == null) throw new Error(`${label}: close button not laid out`);
+      expect(closeBox.x, `${label} close left`).toBeGreaterThanOrEqual(0);
+      expect(closeBox.y, `${label} close top`).toBeGreaterThanOrEqual(0);
+      expect(closeBox.x + closeBox.width, `${label} close right`).toBeLessThanOrEqual(
+        viewport.width + 0.5,
+      );
+
+      const fontSizes = await dialog
+        .locator('input, select, textarea')
+        .evaluateAll((controls) =>
+          controls.map((control) => Number.parseFloat(getComputedStyle(control).fontSize)),
+        );
+      for (const fontSize of fontSizes) {
+        expect(fontSize, `${label} control font-size`).toBeGreaterThanOrEqual(16);
+      }
+
+      expect(await overflowAmount(page), `${label} page overflow`).toBeLessThanOrEqual(0);
+      await page.getByRole('button', { name: 'إغلاق' }).click();
+      await expect(dialog).toBeHidden();
+    };
+
+    await page.goto('/handover');
+    await settle(page);
+
+    await page.getByRole('tab', { name: 'نقاط الاستلام' }).click();
+    await page.getByRole('button', { name: 'نقطة استلام جديدة' }).click();
+    await assertSheetFits('point sheet');
+
+    await page.getByRole('tab', { name: 'خطط الاستلام' }).click();
+    await page.getByRole('button', { name: 'خطة استلام جديدة' }).click();
+    await assertSheetFits('plan sheet');
+  });
+
+  // R2-010 regression gate: selecting the final-handover report before an
+  // approved plan is chosen must not fire a request or log a console error.
+  test('R2-010: final-handover tab does not fetch without an approved plan', async ({}, testInfo) => {
+    test.skip(testInfo.project.name.startsWith('mobile'), 'desktop gate only');
+    await page.goto('/reports');
+    await settle(page);
+
+    const finalHandoverRequests: string[] = [];
+    const consoleErrors: string[] = [];
+    const onResponse = (response: Response) => {
+      if (response.url().includes('/api/reports/final-handover/data')) {
+        finalHandoverRequests.push(response.url());
+      }
+    };
+    const onConsole = (message: ConsoleMessage) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    };
+    page.on('response', onResponse);
+    page.on('console', onConsole);
+    try {
+      await page.locator('select').first().selectOption('final-handover');
+      await expect(
+        page.getByText('اختر خطة استلام معتمدة', { exact: false }),
+      ).toBeVisible();
+      await page.waitForTimeout(800);
+      expect(finalHandoverRequests).toHaveLength(0);
+      expect(consoleErrors).toHaveLength(0);
+      await expect(page.locator('[role="alert"]')).toHaveCount(0);
+    } finally {
+      page.off('response', onResponse);
+      page.off('console', onConsole);
+    }
+  });
+
+  // R2-011 regression gate: the per-item readiness disclosure is a 44px target.
+  // The control only renders inside an item card, so the overview is stubbed
+  // with one item: this keeps the gate deterministic and independent of the
+  // seeded checklist while still exercising the real page layout at 390/360.
+  test('R2-011: readiness English-disclosure toggle is >= 44px', async ({}, testInfo) => {
+    test.skip(!testInfo.project.name.startsWith('mobile'), 'mobile gate only');
+
+    const bucket = {
+      totalItems: 1,
+      yesCount: 1,
+      partiallyCount: 0,
+      noCount: 0,
+      naCount: 0,
+      unansweredCount: 0,
+      scorePercentage: 100,
+      gapCount: 0,
+    };
+    const overview = {
+      assessment: null,
+      items: [
+        {
+          id: '000000000000000000000001',
+          code: '1.1.1',
+          sectionNumber: 1,
+          sectionTitleEn: 'Digital Strategy',
+          sectionTitleAr: 'الاستراتيجية الرقمية',
+          subTableIndex: 1,
+          subTableCode: '1.A',
+          subTableTitle: 'الاستراتيجية والتخطيط',
+          sortOrder: 1,
+          promptEn: 'Does the university have an approved digital strategy?',
+          promptAr: 'هل لدى الجامعة استراتيجية رقمية معتمدة؟',
+          referenceBenchmarkEn: 'Approved and published strategy',
+          referenceBenchmarkAr: 'استراتيجية معتمدة ومنشورة',
+          response: 'yes',
+          observedValueText: 'نعم',
+          liveMetricKey: null,
+          notes: '',
+          evidenceDocumentIds: [],
+          isArchived: false,
+          evidenceDocuments: [],
+          liveValue: null,
+        },
+      ],
+      liveMetrics: {},
+      sectionScores: [
+        { ...bucket, sectionNumber: 1, sectionTitleAr: 'الاستراتيجية الرقمية', sectionTitleEn: 'Digital Strategy' },
+      ],
+      subTableScores: [
+        {
+          ...bucket,
+          sectionNumber: 1,
+          subTableIndex: 1,
+          subTableCode: '1.A',
+          subTableTitle: 'الاستراتيجية والتخطيط',
+        },
+      ],
+      totals: bucket,
+    };
+
+    await page.route('**/api/readiness**', (route) => route.fulfill({ json: overview }));
+    try {
+      await page.goto('/readiness');
+      await settle(page);
+      const toggle = page
+        .getByRole('button', { name: 'عرض النص الإنجليزي والمرجع' })
+        .first();
+      await expect(toggle).toBeVisible();
+      const box = await toggle.boundingBox();
+      if (box == null) throw new Error('disclosure toggle not laid out');
+      expect(box.height).toBeGreaterThanOrEqual(43.9);
+      expect(box.width).toBeGreaterThanOrEqual(43.9);
+    } finally {
+      await page.unroute('**/api/readiness**');
+    }
+  });
+
+  // R2-012 regression gate: archived/expiry checkbox rows are 44px row targets.
+  test('R2-012: checkbox filter rows are >= 44px on mobile', async ({}, testInfo) => {
+    test.skip(!testInfo.project.name.startsWith('mobile'), 'mobile gate only');
+
+    const assertRow = async (label: string) => {
+      const row = page.locator('label.checkbox-row', { hasText: label }).first();
+      await expect(row).toBeVisible({ timeout: 30_000 });
+      const box = await row.boundingBox();
+      if (box == null) throw new Error(`${label}: row not laid out`);
+      expect(box.height, `${label} row height`).toBeGreaterThanOrEqual(43.9);
+      const input = row.locator('input[type="checkbox"]');
+      const inputBox = await input.boundingBox();
+      if (inputBox == null) throw new Error(`${label}: checkbox not laid out`);
+      expect(inputBox.width, `${label} checkbox width`).toBeGreaterThanOrEqual(17.9);
+      expect(inputBox.height, `${label} checkbox height`).toBeGreaterThanOrEqual(17.9);
+    };
+
+    await page.goto('/buildings');
+    await settle(page);
+    await assertRow('إظهار المباني والفراغات المؤرشفة');
+
+    await page.goto('/equipment');
+    await settle(page);
+    await assertRow('ترخيص منتهٍ فقط');
+    await assertRow('ينتهي خلال 30 يوماً');
+    await assertRow('إظهار المؤرشفة');
+  });
+
+  // R2-013 regression gate: the Excel import file input is a 44px, 16px target.
+  test('R2-013: equipment Excel import input is >= 44px with 16px text', async (
+    {},
+    testInfo,
+  ) => {
+    test.skip(!testInfo.project.name.startsWith('mobile'), 'mobile gate only');
+    await page.goto('/equipment');
+    await settle(page);
+    const fileInput = page.locator('input[type="file"][aria-label="ملف جرد الأجهزة"]');
+    await expect(fileInput).toBeVisible({ timeout: 30_000 });
+    const box = await fileInput.boundingBox();
+    if (box == null) throw new Error('file input not laid out');
+    expect(box.height).toBeGreaterThanOrEqual(43.9);
+    const fontSize = await fileInput.evaluate((input) =>
+      Number.parseFloat(getComputedStyle(input).fontSize),
+    );
+    expect(fontSize).toBeGreaterThanOrEqual(16);
+    expect(await overflowAmount(page)).toBeLessThanOrEqual(0);
   });
 
   test('mobile: dock targets >= 44px and content clears the dock', async ({}, testInfo) => {

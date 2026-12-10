@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import {
   OBSTACLE_SEVERITIES,
@@ -157,21 +157,38 @@ export default function ReportsCenterPage() {
     })();
   }, []);
 
+  const loadSequence = useRef(0);
   const loadReport = useCallback(async (type: ReportType, activeFilters: ReportFilters) => {
+    // Any earlier in-flight response becomes stale the moment the applied
+    // report changes; ignoring it prevents a slow daily-handover response from
+    // repopulating the screen after the user moved to final-handover (R2-010).
+    const sequence = ++loadSequence.current;
+    // R2-010: the final-handover certificate is generated strictly from a
+    // frozen snapshot, so the endpoint returns 422 until an approved plan is
+    // chosen. Skip the request entirely (no console/network error) and let the
+    // empty state prompt for a plan instead.
+    if (type === 'final-handover' && activeFilters.handoverPlanId === '') {
+      setData(null);
+      setLoadError(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setLoadError(null);
     try {
       const payload = await apiGet<AnyReportData>(
         `/reports/${type}/data${buildQuery(type, activeFilters)}`,
       );
+      if (sequence !== loadSequence.current) return;
       setData(payload);
     } catch (err) {
+      if (sequence !== loadSequence.current) return;
       setData(null);
       setLoadError(
         err instanceof ApiError ? err.message : 'تعذر تحميل التقرير، حاول مرة أخرى',
       );
     } finally {
-      setIsLoading(false);
+      if (sequence === loadSequence.current) setIsLoading(false);
     }
   }, []);
 
@@ -191,6 +208,8 @@ export default function ReportsCenterPage() {
   const applyFilters = () => setApplied({ type: reportType, filters });
   const changeReportType = (next: ReportType) => {
     setReportType(next);
+    // Applying the type lets the load effect clear stale data; its R2-010
+    // guard suppresses the fetch until a final-handover plan is chosen.
     setApplied({ type: next, filters });
   };
 
@@ -417,7 +436,9 @@ export default function ReportsCenterPage() {
         loadError == null && (
           <section className="card">
             <p style={{ color: 'var(--color-text-secondary)', margin: 0 }}>
-              اختر نوع التقرير والمرشحات لعرض المعاينة الرسمية.
+              {reportType === 'final-handover' && filters.handoverPlanId === ''
+                ? 'اختر خطة استلام معتمدة ثم اضغط «تطبيق المرشحات» لعرض شهادة الاستلام النهائي.'
+                : 'اختر نوع التقرير والمرشحات لعرض المعاينة الرسمية.'}
             </p>
           </section>
         )
