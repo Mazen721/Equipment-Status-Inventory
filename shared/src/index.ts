@@ -1,6 +1,7 @@
 export * from './enums.js';
 export * from './status-matrices.js';
 export * from './room-attributes.js';
+export * from './point-status-text.js';
 export * from './schemas/auth.schema.js';
 export * from './schemas/campus.schema.js';
 export * from './schemas/equipment.schema.js';

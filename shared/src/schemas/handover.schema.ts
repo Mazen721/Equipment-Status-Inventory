@@ -3,6 +3,9 @@ import {
   INSPECTION_STATUSES,
   OBSTACLE_SEVERITIES,
   OBSTACLE_STATUSES,
+  POINT_HANDOVER_STATUSES,
+  POINT_OPERATION_STATUSES,
+  POINT_READINESS_STATUSES,
 } from '../enums.js';
 import { archiveFields, mapPositionSchema, provenanceFields } from './campus.schema.js';
 
@@ -95,6 +98,11 @@ export const handoverPointSchema = z.object({
   assignedInspectorId: objectId.optional(),
   responsibleVendorId: objectId.optional(),
   status: z.enum(INSPECTION_STATUSES),
+  // The doctor's three status dimensions; null until set (or backfilled from
+  // the legacy description text on read).
+  handoverStatus: z.enum(POINT_HANDOVER_STATUSES).nullable().optional(),
+  readinessStatus: z.enum(POINT_READINESS_STATUSES).nullable().optional(),
+  operationStatus: z.enum(POINT_OPERATION_STATUSES).nullable().optional(),
   // Monotonic concurrency counter starting at 1; offline operations carry
   // the revision they were based on (baseRevision) for conflict protection.
   revision: z.number().int().min(1),
@@ -257,18 +265,28 @@ export const createHandoverPointSchema = z.object({
   descriptionAr: z.string().trim().default(''),
   assignedInspectorId: objectId.nullable().optional(),
   responsibleVendorId: objectId.nullable().optional(),
+  handoverStatus: z.enum(POINT_HANDOVER_STATUSES).nullable().optional(),
+  readinessStatus: z.enum(POINT_READINESS_STATUSES).nullable().optional(),
+  operationStatus: z.enum(POINT_OPERATION_STATUSES).nullable().optional(),
   mapMarker: mapPositionSchema.optional(),
 });
 export type CreateHandoverPointRequest = z.infer<typeof createHandoverPointSchema>;
 
 // Admin reassigns / any editor nudges map coordinates; the service rejects
-// every patch on a Final-Handover-locked point with 409 CONFLICT.
+// every patch on a Final-Handover-locked point with 409 CONFLICT. `status`
+// is the manual status override (admin or the assigned inspector only —
+// enforced in the route); the three dimension fields follow the same
+// permission as the other content fields.
 export const updateHandoverPointSchema = z
   .object({
     titleAr: z.string().trim().min(1),
     descriptionAr: z.string().trim(),
     assignedInspectorId: objectId.nullable(),
     responsibleVendorId: objectId.nullable(),
+    status: z.enum(INSPECTION_STATUSES),
+    handoverStatus: z.enum(POINT_HANDOVER_STATUSES).nullable(),
+    readinessStatus: z.enum(POINT_READINESS_STATUSES).nullable(),
+    operationStatus: z.enum(POINT_OPERATION_STATUSES).nullable(),
     mapMarker: mapPositionSchema.nullable(),
   })
   .partial()

@@ -15,6 +15,45 @@ export const USER_ROLE_LABELS_AR: Record<UserRole, string> = {
 export const INSPECTION_STATUSES = ['passed', 'blocked', 'not_testable', 'pending'] as const;
 export type InspectionStatus = (typeof INSPECTION_STATUSES)[number];
 
+// Doctor-requested point status dimensions (2026-12-10): in production data
+// these three lived flattened inside the point description («حالة الاستلام: …
+// | الجاهزية: … | حالة التشغيل: …»); they are now first-class fields with
+// exactly the value lists from the doctor's sheet.
+export const POINT_HANDOVER_STATUSES = [
+  'not_received',
+  'preliminary_received',
+  'final_received',
+] as const;
+export type PointHandoverStatus = (typeof POINT_HANDOVER_STATUSES)[number];
+
+export const POINT_HANDOVER_STATUS_LABELS_AR: Record<PointHandoverStatus, string> = {
+  not_received: 'لم يتم الاستلام',
+  preliminary_received: 'استلام مبدئي',
+  final_received: 'استلام نهائي',
+};
+
+export const POINT_READINESS_STATUSES = ['ready', 'partially_ready', 'not_ready'] as const;
+export type PointReadinessStatus = (typeof POINT_READINESS_STATUSES)[number];
+
+export const POINT_READINESS_STATUS_LABELS_AR: Record<PointReadinessStatus, string> = {
+  ready: 'جاهز',
+  partially_ready: 'جاهز جزئياً',
+  not_ready: 'غير جاهز',
+};
+
+export const POINT_OPERATION_STATUSES = [
+  'operating_efficiently',
+  'partially_operating',
+  'not_operating',
+] as const;
+export type PointOperationStatus = (typeof POINT_OPERATION_STATUSES)[number];
+
+export const POINT_OPERATION_STATUS_LABELS_AR: Record<PointOperationStatus, string> = {
+  operating_efficiently: 'يعمل بكفاءة',
+  partially_operating: 'يعمل جزئياً',
+  not_operating: 'لا يعمل',
+};
+
 export const OBSTACLE_STATUSES = [
   'open',
   'conflict_review',

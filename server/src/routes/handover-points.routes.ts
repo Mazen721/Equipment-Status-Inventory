@@ -3,6 +3,11 @@ import { Types, type HydratedDocument } from 'mongoose';
 import {
   archiveToggleSchema,
   createHandoverPointSchema,
+  INSPECTION_STATUS_BADGES,
+  parsePointStatusText,
+  POINT_HANDOVER_STATUSES,
+  POINT_OPERATION_STATUSES,
+  POINT_READINESS_STATUSES,
   updateHandoverPointSchema,
   type HandoverPointDetail,
   type HandoverPointListItem,
@@ -36,6 +41,10 @@ import {
   toInspectionRecordDTO,
   toObstacleDTO,
 } from '../services/handover-dto.js';
+import {
+  backfillPointStatusFields,
+  backfillPointStatusFieldsMany,
+} from '../services/point-status-backfill.js';
 
 export const handoverPointsRouter = Router();
 
@@ -51,6 +60,9 @@ const listQuerySchema = z.object({
   floorId: z.string().trim().optional(),
   spaceId: z.string().trim().optional(),
   status: z.enum(['passed', 'blocked', 'not_testable', 'pending']).optional(),
+  handoverStatus: z.enum(POINT_HANDOVER_STATUSES).optional(),
+  readinessStatus: z.enum(POINT_READINESS_STATUSES).optional(),
+  operationStatus: z.enum(POINT_OPERATION_STATUSES).optional(),
   assignedInspectorId: z.string().trim().optional(),
   vendorId: z.string().trim().optional(),
   mine: z.coerce.boolean().default(false),
@@ -97,7 +109,17 @@ handoverPointsRouter.get('/', async (req, res, next) => {
     }
     const includeArchived = query.includeArchived && authReq.user.role === 'admin';
     if (!includeArchived) filter.isArchived = false;
-    const points = await HandoverPointModel.find(filter).sort({ code: 1 });
+    const fetched = await HandoverPointModel.find(filter).sort({ code: 1 });
+    // Lazy backfill before dimension filtering: legacy points still carry
+    // the three statuses inside the description, so a Mongo-side filter on
+    // the new fields would silently miss them on first read.
+    await backfillPointStatusFieldsMany(fetched);
+    const points = fetched.filter(
+      (point) =>
+        (query.handoverStatus == null || point.handoverStatus === query.handoverStatus) &&
+        (query.readinessStatus == null || point.readinessStatus === query.readinessStatus) &&
+        (query.operationStatus == null || point.operationStatus === query.operationStatus),
+    );
     const pointIds = points.map((point) => point._id);
     const pairKeys = [
       ...new Set(
@@ -150,6 +172,7 @@ handoverPointsRouter.get('/', async (req, res, next) => {
 handoverPointsRouter.get('/:id', async (req, res, next) => {
   try {
     const point = await findPointOr404(req.params.id);
+    await backfillPointStatusFields(point);
     const [listItem, inspections, timeline] = await Promise.all([
       toListItem(point),
       InspectionRecordModel.find({ handoverPointId: point._id })
@@ -206,6 +229,14 @@ handoverPointsRouter.post('/', requireRole('admin'), async (req, res, next) => {
             'هذا النطاق مقفل باعتماد نهائي — لا يمكن إضافة نقطة استلام جديدة',
           );
         }
+        // A description carrying the legacy three-status segment is parsed
+        // into the fields at creation, same as the read-time backfill.
+        const parsed =
+          body.handoverStatus == null &&
+          body.readinessStatus == null &&
+          body.operationStatus == null
+            ? parsePointStatusText(body.descriptionAr)
+            : null;
         const [created] = await HandoverPointModel.create(
           [
             {
@@ -216,10 +247,13 @@ handoverPointsRouter.post('/', requireRole('admin'), async (req, res, next) => {
               systemId: body.systemId,
               equipmentItemId: body.equipmentItemId,
               titleAr: body.titleAr,
-              descriptionAr: body.descriptionAr,
+              descriptionAr: parsed?.remainingDescriptionAr ?? body.descriptionAr,
               assignedInspectorId: body.assignedInspectorId ?? null,
               responsibleVendorId: body.responsibleVendorId ?? null,
               status: 'pending',
+              handoverStatus: body.handoverStatus ?? parsed?.handoverStatus ?? null,
+              readinessStatus: body.readinessStatus ?? parsed?.readinessStatus ?? null,
+              operationStatus: body.operationStatus ?? parsed?.operationStatus ?? null,
               revision: 1,
               mapMarker: body.mapMarker,
             },
@@ -253,18 +287,48 @@ handoverPointsRouter.patch(
     const authReq = req as AuthenticatedRequest;
     const body = updateHandoverPointSchema.parse(req.body);
     const point = await findPointOr404(req.params.id);
+    await backfillPointStatusFields(point);
     await assertPointUnlocked(point);
-    // Assignment is an admin decision; inspectors may only nudge map markers.
+    // Assignment and content (incl. the three status dimensions) are admin
+    // decisions; inspectors may only nudge map markers — plus, per the
+    // doctor's request, the ASSIGNED inspector may change the point status
+    // manually from the edit modal, exactly like an admin.
     const touchesAssignment =
       body.assignedInspectorId !== undefined || body.responsibleVendorId !== undefined;
-    const touchesContent = body.titleAr !== undefined || body.descriptionAr !== undefined;
+    const touchesContent =
+      body.titleAr !== undefined ||
+      body.descriptionAr !== undefined ||
+      body.handoverStatus !== undefined ||
+      body.readinessStatus !== undefined ||
+      body.operationStatus !== undefined;
     if ((touchesAssignment || touchesContent) && authReq.user.role !== 'admin') {
       throw new AppError(403, 'FORBIDDEN', 'تعديل بيانات النقطة وتعيين المهندس لمدير النظام فقط');
     }
+    const isAssignedInspector =
+      authReq.user.role === 'inspector' &&
+      point.assignedInspectorId != null &&
+      point.assignedInspectorId.toString() === authReq.user.id;
+    if (body.status !== undefined && authReq.user.role !== 'admin' && !isAssignedInspector) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'تغيير حالة نقطة الاستلام يدوياً لمدير النظام أو المهندس المعيّن فقط',
+      );
+    }
+    const previousStatus = point.status;
+    const statusChanged = body.status !== undefined && body.status !== previousStatus;
+    // runAudited may execute the mutation twice on standalone MongoDB (the
+    // failed transaction attempt, then the outbox fallback), so the status
+    // change below is guarded to apply exactly once and the auto-closed
+    // obstacles accumulate across both executions for the audit entries.
+    const autoClosed: ObstacleDocument[] = [];
     await runAudited(
       async (session) => {
         if (body.titleAr !== undefined) point.titleAr = body.titleAr;
         if (body.descriptionAr !== undefined) point.descriptionAr = body.descriptionAr;
+        if (body.handoverStatus !== undefined) point.handoverStatus = body.handoverStatus;
+        if (body.readinessStatus !== undefined) point.readinessStatus = body.readinessStatus;
+        if (body.operationStatus !== undefined) point.operationStatus = body.operationStatus;
         if (body.assignedInspectorId !== undefined) {
           point.assignedInspectorId =
             body.assignedInspectorId == null ? null : new Types.ObjectId(body.assignedInspectorId);
@@ -287,18 +351,72 @@ handoverPointsRouter.patch(
                   yPercent: body.mapMarker.yPercent,
                 };
         }
+        if (statusChanged && body.status !== undefined && point.status !== body.status) {
+          point.status = body.status;
+          // Revision bump keeps offline baseRevision conflict protection
+          // honest: an operation captured before this manual change now
+          // conflicts instead of silently overwriting it.
+          point.revision += 1;
+          if (body.status === 'passed') {
+            // A passed point must never carry active obstacles into
+            // reports; close them with an explicit manual-override note.
+            const active = await ObstacleModel.find(
+              {
+                handoverPointId: point._id,
+                status: { $in: ACTIVE_OBSTACLE_STATUSES },
+              },
+              null,
+              session ? { session } : undefined,
+            );
+            for (const obstacle of active) {
+              obstacle.status = 'closed';
+              obstacle.closedAt = new Date();
+              obstacle.resolutionNotes = [obstacle.resolutionNotes, 'أُغلق بتعديل يدوي للحالة']
+                .filter((note) => note != null && note.trim() !== '')
+                .join(' — ');
+              await obstacle.save(session ? { session } : undefined);
+              autoClosed.push(obstacle);
+            }
+          }
+        }
         point.userModifiedAt = new Date();
         await point.save(session ? { session } : undefined);
+        return autoClosed;
       },
-      () => [
+      (closed) => [
         {
           actor: actorOf(authReq),
-          entityType: 'handover_point',
+          entityType: 'handover_point' as const,
           entityId: point._id.toString(),
           entityCode: point.code,
-          actionAr: 'حُدّثت نقطة الاستلام',
-          tone: 'standard',
+          actionAr: statusChanged
+            ? `غُيّرت حالة نقطة الاستلام يدوياً من «${INSPECTION_STATUS_BADGES[previousStatus].labelAr}» إلى «${INSPECTION_STATUS_BADGES[point.status].labelAr}»`
+            : 'حُدّثت نقطة الاستلام',
+          tone: (statusChanged
+            ? point.status === 'passed'
+              ? 'success'
+              : point.status === 'blocked'
+                ? 'danger'
+                : 'standard'
+            : 'standard') as 'success' | 'danger' | 'standard',
+          previousState: statusChanged ? { status: previousStatus } : null,
+          newState: statusChanged
+            ? {
+                status: point.status,
+                manualStatusChange: true,
+                autoClosedObstacleCodes: closed.map((obstacle) => obstacle.code),
+              }
+            : null,
         },
+        ...closed.map((obstacle) => ({
+          actor: actorOf(authReq),
+          entityType: 'obstacle' as const,
+          entityId: obstacle._id.toString(),
+          entityCode: obstacle.code,
+          actionAr: 'أُغلق المعوق بتعديل يدوي لحالة نقطة الاستلام',
+          tone: 'success' as const,
+          newState: { status: 'closed', handoverPointCode: point.code },
+        })),
       ],
     );
     res.json({ point: await toListItem(point) });

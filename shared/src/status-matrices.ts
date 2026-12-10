@@ -3,13 +3,19 @@
 // contract, contracts/shared-schemas-and-cloud-iac.md §2). Client components
 // render badges strictly from these specs; server reports reuse the labels.
 
-import type {
-  EquipmentStatus,
-  InspectionStatus,
-  ObstacleSeverity,
-  ObstacleStatus,
-  ReadinessResponse,
-  RoomAttributeState,
+import {
+  POINT_HANDOVER_STATUS_LABELS_AR,
+  POINT_OPERATION_STATUS_LABELS_AR,
+  POINT_READINESS_STATUS_LABELS_AR,
+  type EquipmentStatus,
+  type InspectionStatus,
+  type ObstacleSeverity,
+  type ObstacleStatus,
+  type PointHandoverStatus,
+  type PointOperationStatus,
+  type PointReadinessStatus,
+  type ReadinessResponse,
+  type RoomAttributeState,
 } from './enums.js';
 
 export type BadgeTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
@@ -78,6 +84,58 @@ export const INSPECTION_STATUS_BADGES: Record<InspectionStatus, StatusBadgeSpec>
   blocked: { labelAr: 'معوق', tone: 'danger', colors: DANGER_COLORS },
   not_testable: { labelAr: 'غير قابل للفحص', tone: 'warning', colors: WARNING_COLORS },
   pending: { labelAr: 'لم يُفحص بعد', tone: 'neutral', colors: NEUTRAL_COLORS },
+};
+
+// Point status dimensions (doctor request 2026-12-10) — labels come from the
+// enum label maps; tones reuse the §9 token families above.
+export const POINT_HANDOVER_STATUS_BADGES: Record<PointHandoverStatus, StatusBadgeSpec> = {
+  not_received: {
+    labelAr: POINT_HANDOVER_STATUS_LABELS_AR.not_received,
+    tone: 'danger',
+    colors: DANGER_COLORS,
+  },
+  preliminary_received: {
+    labelAr: POINT_HANDOVER_STATUS_LABELS_AR.preliminary_received,
+    tone: 'warning',
+    colors: WARNING_COLORS,
+  },
+  final_received: {
+    labelAr: POINT_HANDOVER_STATUS_LABELS_AR.final_received,
+    tone: 'success',
+    colors: SUCCESS_COLORS,
+  },
+};
+
+export const POINT_READINESS_STATUS_BADGES: Record<PointReadinessStatus, StatusBadgeSpec> = {
+  ready: { labelAr: POINT_READINESS_STATUS_LABELS_AR.ready, tone: 'success', colors: SUCCESS_COLORS },
+  partially_ready: {
+    labelAr: POINT_READINESS_STATUS_LABELS_AR.partially_ready,
+    tone: 'warning',
+    colors: WARNING_COLORS,
+  },
+  not_ready: {
+    labelAr: POINT_READINESS_STATUS_LABELS_AR.not_ready,
+    tone: 'danger',
+    colors: DANGER_COLORS,
+  },
+};
+
+export const POINT_OPERATION_STATUS_BADGES: Record<PointOperationStatus, StatusBadgeSpec> = {
+  operating_efficiently: {
+    labelAr: POINT_OPERATION_STATUS_LABELS_AR.operating_efficiently,
+    tone: 'success',
+    colors: SUCCESS_COLORS,
+  },
+  partially_operating: {
+    labelAr: POINT_OPERATION_STATUS_LABELS_AR.partially_operating,
+    tone: 'info',
+    colors: INFO_COLORS,
+  },
+  not_operating: {
+    labelAr: POINT_OPERATION_STATUS_LABELS_AR.not_operating,
+    tone: 'danger',
+    colors: DANGER_COLORS,
+  },
 };
 
 // DESIGN.md §9.1b — room smart-readiness attribute state.

@@ -1,5 +1,14 @@
 import { Schema, model, type Types } from 'mongoose';
-import { INSPECTION_STATUSES, type InspectionStatus } from 'shared';
+import {
+  INSPECTION_STATUSES,
+  POINT_HANDOVER_STATUSES,
+  POINT_OPERATION_STATUSES,
+  POINT_READINESS_STATUSES,
+  type InspectionStatus,
+  type PointHandoverStatus,
+  type PointOperationStatus,
+  type PointReadinessStatus,
+} from 'shared';
 import {
   seedProvenanceSchemaFields,
   softArchiveSchemaFields,
@@ -23,6 +32,12 @@ export interface HandoverPointDocument extends SeedProvenanceFields, SoftArchive
   assignedInspectorId: Types.ObjectId | null;
   responsibleVendorId: Types.ObjectId | null;
   status: InspectionStatus;
+  // The doctor's three status dimensions; null until set in the edit modal
+  // or backfilled from the legacy description text (see
+  // services/point-status-backfill.ts).
+  handoverStatus: PointHandoverStatus | null;
+  readinessStatus: PointReadinessStatus | null;
+  operationStatus: PointOperationStatus | null;
   revision: number;
   lastInspectedAt: Date | null;
   lastInspectedById: Types.ObjectId | null;
@@ -44,6 +59,9 @@ const handoverPointSchema = new Schema<HandoverPointDocument>(
     assignedInspectorId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     responsibleVendorId: { type: Schema.Types.ObjectId, ref: 'Vendor', default: null },
     status: { type: String, enum: INSPECTION_STATUSES, default: 'pending' },
+    handoverStatus: { type: String, enum: POINT_HANDOVER_STATUSES, default: null },
+    readinessStatus: { type: String, enum: POINT_READINESS_STATUSES, default: null },
+    operationStatus: { type: String, enum: POINT_OPERATION_STATUSES, default: null },
     revision: { type: Number, default: 1, min: 1 },
     lastInspectedAt: { type: Date, default: null },
     lastInspectedById: { type: Schema.Types.ObjectId, ref: 'User', default: null },

@@ -3,14 +3,21 @@ import { useSearchParams } from 'react-router';
 import {
   INSPECTION_STATUS_BADGES,
   OBSTACLE_SEVERITY_BADGES,
+  POINT_HANDOVER_STATUS_BADGES,
+  POINT_OPERATION_STATUS_BADGES,
+  POINT_READINESS_STATUS_BADGES,
   type BuildingListItem,
   type HandoverPlanListItem,
   type HandoverPointListItem,
   type InspectionStatus,
   type Obstacle,
   type ObstacleSeverity,
+  type PointHandoverStatus,
+  type PointOperationStatus,
+  type PointReadinessStatus,
   type SystemCategory,
   type UserDirectoryItemDTO,
+  type UserRole,
   type VendorListItem,
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
@@ -191,6 +198,8 @@ export default function HandoverAndInspectionsPage() {
         <PointsTab
           refs={refs}
           isAdmin={isAdmin}
+          currentUserId={user?.id}
+          userRole={user?.role}
           buildingName={buildingName}
           systemName={systemName}
           initialBuildingId={scopeFilters.buildingId}
@@ -481,6 +490,8 @@ function PlansTab({
 function PointsTab({
   refs,
   isAdmin,
+  currentUserId,
+  userRole,
   buildingName,
   systemName,
   initialBuildingId,
@@ -488,6 +499,8 @@ function PointsTab({
 }: {
   refs: ReferenceData;
   isAdmin: boolean;
+  currentUserId: string | undefined;
+  userRole: UserRole | undefined;
   buildingName: (id: string) => string;
   systemName: (id: string) => string;
   initialBuildingId: string;
@@ -499,6 +512,9 @@ function PointsTab({
     buildingId: initialBuildingId,
     systemId: initialSystemId,
     status: '',
+    handoverStatus: '',
+    readinessStatus: '',
+    operationStatus: '',
   });
 
   // Keep the selects in sync when the URL scope changes without unmounting.
@@ -520,6 +536,10 @@ function PointsTab({
     systemId: '',
     assignedInspectorId: '',
     responsibleVendorId: '',
+    status: 'pending' as InspectionStatus,
+    handoverStatus: '',
+    readinessStatus: '',
+    operationStatus: '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -529,6 +549,9 @@ function PointsTab({
       if (filters.buildingId !== '') params.set('buildingId', filters.buildingId);
       if (filters.systemId !== '') params.set('systemId', filters.systemId);
       if (filters.status !== '') params.set('status', filters.status);
+      if (filters.handoverStatus !== '') params.set('handoverStatus', filters.handoverStatus);
+      if (filters.readinessStatus !== '') params.set('readinessStatus', filters.readinessStatus);
+      if (filters.operationStatus !== '') params.set('operationStatus', filters.operationStatus);
       const response = await apiGet<{ points: HandoverPointListItem[] }>(
         `/handover-points?${params.toString()}`,
       );
@@ -555,6 +578,9 @@ function PointsTab({
         systemId: form.systemId,
         assignedInspectorId: form.assignedInspectorId === '' ? null : form.assignedInspectorId,
         responsibleVendorId: form.responsibleVendorId === '' ? null : form.responsibleVendorId,
+        handoverStatus: form.handoverStatus === '' ? null : form.handoverStatus,
+        readinessStatus: form.readinessStatus === '' ? null : form.readinessStatus,
+        operationStatus: form.operationStatus === '' ? null : form.operationStatus,
       });
       setCreateOpen(false);
       await load();
@@ -570,12 +596,25 @@ function PointsTab({
     if (editTarget == null) return;
     setSaving(true);
     try {
-      await apiPatch(`/handover-points/${editTarget.id}`, {
-        titleAr: form.titleAr.trim(),
-        descriptionAr: form.descriptionAr.trim(),
-        assignedInspectorId: form.assignedInspectorId === '' ? null : form.assignedInspectorId,
-        responsibleVendorId: form.responsibleVendorId === '' ? null : form.responsibleVendorId,
-      });
+      // Admin edits everything; the assigned inspector's modal only carries
+      // the manual status change (the API enforces the same split).
+      await apiPatch(
+        `/handover-points/${editTarget.id}`,
+        isAdmin
+          ? {
+              titleAr: form.titleAr.trim(),
+              descriptionAr: form.descriptionAr.trim(),
+              assignedInspectorId:
+                form.assignedInspectorId === '' ? null : form.assignedInspectorId,
+              responsibleVendorId:
+                form.responsibleVendorId === '' ? null : form.responsibleVendorId,
+              status: form.status,
+              handoverStatus: form.handoverStatus === '' ? null : form.handoverStatus,
+              readinessStatus: form.readinessStatus === '' ? null : form.readinessStatus,
+              operationStatus: form.operationStatus === '' ? null : form.operationStatus,
+            }
+          : { status: form.status },
+      );
       setEditTarget(null);
       await load();
     } catch (err) {
@@ -631,6 +670,36 @@ function PointsTab({
         </span>
       ),
     },
+    {
+      key: 'handoverStatus',
+      headerAr: 'حالة الاستلام',
+      render: (point) =>
+        point.handoverStatus != null ? (
+          <StatusBadge spec={POINT_HANDOVER_STATUS_BADGES[point.handoverStatus]} />
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'readinessStatus',
+      headerAr: 'الجاهزية',
+      render: (point) =>
+        point.readinessStatus != null ? (
+          <StatusBadge spec={POINT_READINESS_STATUS_BADGES[point.readinessStatus]} />
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'operationStatus',
+      headerAr: 'حالة التشغيل',
+      render: (point) =>
+        point.operationStatus != null ? (
+          <StatusBadge spec={POINT_OPERATION_STATUS_BADGES[point.operationStatus]} />
+        ) : (
+          '—'
+        ),
+    },
     { key: 'revision', headerAr: 'الإصدار', numeric: true, render: (point) => point.revision },
     {
       key: 'obstacles',
@@ -639,41 +708,56 @@ function PointsTab({
       render: (point) => point.activeObstacles.length,
     },
   ];
-  if (isAdmin) {
+  if (isAdmin || userRole === 'inspector') {
     columns.push({
       key: 'actions',
       headerAr: 'إجراءات',
-      render: (point) => (
-        <span style={{ display: 'inline-flex', gap: '6px' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={point.isLocked}
-            onClick={() => {
-              setForm({
-                code: point.code,
-                titleAr: point.titleAr,
-                descriptionAr: point.descriptionAr ?? '',
-                buildingId: point.buildingId,
-                systemId: point.systemId,
-                assignedInspectorId: point.assignedInspectorId ?? '',
-                responsibleVendorId: point.responsibleVendorId ?? '',
-              });
-              setEditTarget(point);
-            }}
-          >
-            تعديل
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={point.isLocked}
-            onClick={() => void toggleArchive(point)}
-          >
-            {point.isArchived ? 'إلغاء الأرشفة' : 'أرشفة'}
-          </button>
-        </span>
-      ),
+      render: (point) => {
+        // The assigned inspector may open the modal to change the status
+        // manually; everything else in it stays admin-only (disabled).
+        const canEdit =
+          isAdmin ||
+          (currentUserId != null && point.assignedInspectorId === currentUserId);
+        return (
+          <span style={{ display: 'inline-flex', gap: '6px' }}>
+            {canEdit && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={point.isLocked}
+                onClick={() => {
+                  setForm({
+                    code: point.code,
+                    titleAr: point.titleAr,
+                    descriptionAr: point.descriptionAr ?? '',
+                    buildingId: point.buildingId,
+                    systemId: point.systemId,
+                    assignedInspectorId: point.assignedInspectorId ?? '',
+                    responsibleVendorId: point.responsibleVendorId ?? '',
+                    status: point.status,
+                    handoverStatus: point.handoverStatus ?? '',
+                    readinessStatus: point.readinessStatus ?? '',
+                    operationStatus: point.operationStatus ?? '',
+                  });
+                  setEditTarget(point);
+                }}
+              >
+                تعديل
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={point.isLocked}
+                onClick={() => void toggleArchive(point)}
+              >
+                {point.isArchived ? 'إلغاء الأرشفة' : 'أرشفة'}
+              </button>
+            )}
+          </span>
+        );
+      },
     });
   }
 
@@ -694,7 +778,26 @@ function PointsTab({
                 onChange={(e) => void handleImport(e.target.files?.[0] ?? null)}
               />
             </label>
-            <button type="button" className="btn btn-primary" onClick={() => setCreateOpen(true)}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setForm({
+                  code: '',
+                  titleAr: '',
+                  descriptionAr: '',
+                  buildingId: '',
+                  systemId: '',
+                  assignedInspectorId: '',
+                  responsibleVendorId: '',
+                  status: 'pending',
+                  handoverStatus: '',
+                  readinessStatus: '',
+                  operationStatus: '',
+                });
+                setCreateOpen(true);
+              }}
+            >
               نقطة استلام جديدة
             </button>
           </span>
@@ -717,6 +820,24 @@ function PointsTab({
           <option value="">كل الحالات</option>
           {(Object.keys(INSPECTION_STATUS_BADGES) as InspectionStatus[]).map((status) => (
             <option key={status} value={status}>{INSPECTION_STATUS_BADGES[status].labelAr}</option>
+          ))}
+        </select>
+        <select aria-label="تصفية بحالة الاستلام" style={{ ...inputStyle, width: 'auto' }} value={filters.handoverStatus} onChange={(e) => setFilters({ ...filters, handoverStatus: e.target.value })}>
+          <option value="">كل حالات الاستلام</option>
+          {(Object.keys(POINT_HANDOVER_STATUS_BADGES) as PointHandoverStatus[]).map((status) => (
+            <option key={status} value={status}>{POINT_HANDOVER_STATUS_BADGES[status].labelAr}</option>
+          ))}
+        </select>
+        <select aria-label="تصفية بالجاهزية" style={{ ...inputStyle, width: 'auto' }} value={filters.readinessStatus} onChange={(e) => setFilters({ ...filters, readinessStatus: e.target.value })}>
+          <option value="">كل الجاهزية</option>
+          {(Object.keys(POINT_READINESS_STATUS_BADGES) as PointReadinessStatus[]).map((status) => (
+            <option key={status} value={status}>{POINT_READINESS_STATUS_BADGES[status].labelAr}</option>
+          ))}
+        </select>
+        <select aria-label="تصفية بحالة التشغيل" style={{ ...inputStyle, width: 'auto' }} value={filters.operationStatus} onChange={(e) => setFilters({ ...filters, operationStatus: e.target.value })}>
+          <option value="">كل حالات التشغيل</option>
+          {(Object.keys(POINT_OPERATION_STATUS_BADGES) as PointOperationStatus[]).map((status) => (
+            <option key={status} value={status}>{POINT_OPERATION_STATUS_BADGES[status].labelAr}</option>
           ))}
         </select>
       </div>
@@ -742,11 +863,61 @@ function PointsTab({
           )}
           <div>
             <label style={labelStyle} htmlFor="point-title">العنوان *</label>
-            <input id="point-title" required style={inputStyle} value={form.titleAr} onChange={(e) => setForm({ ...form, titleAr: e.target.value })} />
+            <input id="point-title" required disabled={!isAdmin} style={inputStyle} value={form.titleAr} onChange={(e) => setForm({ ...form, titleAr: e.target.value })} />
           </div>
           <div>
             <label style={labelStyle} htmlFor="point-desc">الوصف</label>
-            <textarea id="point-desc" rows={2} style={inputStyle} value={form.descriptionAr} onChange={(e) => setForm({ ...form, descriptionAr: e.target.value })} />
+            <textarea id="point-desc" rows={2} disabled={!isAdmin} style={inputStyle} value={form.descriptionAr} onChange={(e) => setForm({ ...form, descriptionAr: e.target.value })} />
+          </div>
+          {editTarget != null && (
+            <div>
+              <label style={labelStyle} htmlFor="point-status">حالة النقطة</label>
+              <select
+                id="point-status"
+                style={inputStyle}
+                disabled={editTarget.isLocked}
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value as InspectionStatus })}
+              >
+                {(Object.keys(INSPECTION_STATUS_BADGES) as InspectionStatus[]).map((status) => (
+                  <option key={status} value={status}>{INSPECTION_STATUS_BADGES[status].labelAr}</option>
+                ))}
+              </select>
+              {editTarget.isLocked && (
+                <p style={{ margin: '6px 0 0', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+                  هذه النقطة مقفلة باعتماد نهائي — لا يمكن تغيير حالتها.
+                </p>
+              )}
+            </div>
+          )}
+          <div className="modal-grid">
+            <div>
+              <label style={labelStyle} htmlFor="point-handover-status">حالة الاستلام</label>
+              <select id="point-handover-status" disabled={!isAdmin} style={inputStyle} value={form.handoverStatus} onChange={(e) => setForm({ ...form, handoverStatus: e.target.value })}>
+                <option value="">غير محددة</option>
+                {(Object.keys(POINT_HANDOVER_STATUS_BADGES) as PointHandoverStatus[]).map((status) => (
+                  <option key={status} value={status}>{POINT_HANDOVER_STATUS_BADGES[status].labelAr}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle} htmlFor="point-readiness-status">الجاهزية</label>
+              <select id="point-readiness-status" disabled={!isAdmin} style={inputStyle} value={form.readinessStatus} onChange={(e) => setForm({ ...form, readinessStatus: e.target.value })}>
+                <option value="">غير محددة</option>
+                {(Object.keys(POINT_READINESS_STATUS_BADGES) as PointReadinessStatus[]).map((status) => (
+                  <option key={status} value={status}>{POINT_READINESS_STATUS_BADGES[status].labelAr}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle} htmlFor="point-operation-status">حالة التشغيل</label>
+              <select id="point-operation-status" disabled={!isAdmin} style={inputStyle} value={form.operationStatus} onChange={(e) => setForm({ ...form, operationStatus: e.target.value })}>
+                <option value="">غير محددة</option>
+                {(Object.keys(POINT_OPERATION_STATUS_BADGES) as PointOperationStatus[]).map((status) => (
+                  <option key={status} value={status}>{POINT_OPERATION_STATUS_BADGES[status].labelAr}</option>
+                ))}
+              </select>
+            </div>
           </div>
           {editTarget == null && (
             <div className="modal-grid">
@@ -773,7 +944,7 @@ function PointsTab({
           <div className="modal-grid">
             <div>
               <label style={labelStyle} htmlFor="point-inspector">المهندس المعيّن</label>
-              <select id="point-inspector" style={inputStyle} value={form.assignedInspectorId} onChange={(e) => setForm({ ...form, assignedInspectorId: e.target.value })}>
+              <select id="point-inspector" disabled={!isAdmin} style={inputStyle} value={form.assignedInspectorId} onChange={(e) => setForm({ ...form, assignedInspectorId: e.target.value })}>
                 <option value="">بدون تعيين</option>
                 {inspectors.map((entry) => (
                   <option key={entry.id} value={entry.id}>{entry.fullNameAr}</option>
@@ -782,7 +953,7 @@ function PointsTab({
             </div>
             <div>
               <label style={labelStyle} htmlFor="point-vendor">المقاول المسؤول</label>
-              <select id="point-vendor" style={inputStyle} value={form.responsibleVendorId} onChange={(e) => setForm({ ...form, responsibleVendorId: e.target.value })}>
+              <select id="point-vendor" disabled={!isAdmin} style={inputStyle} value={form.responsibleVendorId} onChange={(e) => setForm({ ...form, responsibleVendorId: e.target.value })}>
                 <option value="">بدون تحديد</option>
                 {refs.vendors.map((vendor) => (
                   <option key={vendor.id} value={vendor.id}>{vendor.name}</option>

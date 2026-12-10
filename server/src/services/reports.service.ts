@@ -9,6 +9,9 @@ import {
   OBSTACLE_SEVERITY_BADGES,
   OBSTACLE_STATUSES,
   OBSTACLE_STATUS_BADGES,
+  POINT_HANDOVER_STATUS_LABELS_AR,
+  POINT_OPERATION_STATUS_LABELS_AR,
+  POINT_READINESS_STATUS_LABELS_AR,
   READINESS_LIVE_METRIC_LABELS_AR,
   READINESS_RESPONSE_BADGES,
   REPORT_TITLES_AR,
@@ -57,7 +60,40 @@ import {
   loadSpaceSurveyExportRows,
   spaceAttributeCellText,
 } from './excel-spaces.service.js';
+import { backfillLeanPointStatusFields } from './point-status-backfill.js';
 import { computeLiveMetrics, computeReadinessScores } from './readiness-metrics.service.js';
+
+/** The point's three status dimensions as Arabic labels ('' when unset). */
+function pointStatusLabels(point: {
+  handoverStatus?: string | null;
+  readinessStatus?: string | null;
+  operationStatus?: string | null;
+}): {
+  pointHandoverStatusLabelAr: string;
+  pointReadinessStatusLabelAr: string;
+  pointOperationStatusLabelAr: string;
+} {
+  return {
+    pointHandoverStatusLabelAr:
+      point.handoverStatus != null
+        ? (POINT_HANDOVER_STATUS_LABELS_AR[
+            point.handoverStatus as keyof typeof POINT_HANDOVER_STATUS_LABELS_AR
+          ] ?? '')
+        : '',
+    pointReadinessStatusLabelAr:
+      point.readinessStatus != null
+        ? (POINT_READINESS_STATUS_LABELS_AR[
+            point.readinessStatus as keyof typeof POINT_READINESS_STATUS_LABELS_AR
+          ] ?? '')
+        : '',
+    pointOperationStatusLabelAr:
+      point.operationStatus != null
+        ? (POINT_OPERATION_STATUS_LABELS_AR[
+            point.operationStatus as keyof typeof POINT_OPERATION_STATUS_LABELS_AR
+          ] ?? '')
+        : '',
+  };
+}
 
 // Unified 6-report aggregation + ExcelJS builders (FR-023, T064). Reports
 // 1–4 are 100% Arabic RTL; reports 5–6 keep the bilingual MOHESR template
@@ -132,6 +168,7 @@ async function buildDailyHandoverReport(
   }).sort({ syncedAt: 1 });
   const pointIds = [...new Set(records.map((record) => record.handoverPointId.toString()))];
   const points = await HandoverPointModel.find({ _id: { $in: pointIds } }).lean();
+  for (const point of points) await backfillLeanPointStatusFields(point);
   const pointById = new Map(points.map((point) => [point._id.toString(), point]));
   const visibleRecords = records.filter((record) => {
     const point = pointById.get(record.handoverPointId.toString());
@@ -175,6 +212,7 @@ async function buildDailyHandoverReport(
       return {
         pointCode: point.code,
         pointTitleAr: point.titleAr,
+        ...pointStatusLabels(point),
         buildingNameAr: names.buildingNameById.get(point.buildingId.toString()) ?? '',
         systemNameAr: names.systemNameById.get(point.systemId.toString()) ?? '',
         inspectorNameAr: names.userNameById.get(record.inspectorId.toString()) ?? '',
@@ -208,10 +246,16 @@ function toObstacleReportRow(
   pointCodeById: Map<string, string>,
   names: NameMaps,
   now: number,
+  pointLabelsById: Map<string, ReturnType<typeof pointStatusLabels>> = new Map(),
 ): ObstacleReportRow {
   return {
     code: obstacle.code,
     pointCode: pointCodeById.get(obstacle.handoverPointId.toString()) ?? '',
+    ...(pointLabelsById.get(obstacle.handoverPointId.toString()) ?? {
+      pointHandoverStatusLabelAr: '',
+      pointReadinessStatusLabelAr: '',
+      pointOperationStatusLabelAr: '',
+    }),
     buildingNameAr: names.buildingNameById.get(obstacle.buildingId.toString()) ?? '',
     systemNameAr: names.systemNameById.get(obstacle.systemId.toString()) ?? '',
     categoryAr: obstacle.categoryAr,
@@ -249,11 +293,19 @@ async function buildObstaclesReport(
 
   const obstacles = await ObstacleModel.find(filter).sort({ reportedAt: -1 });
   const pointIds = [...new Set(obstacles.map((o) => o.handoverPointId.toString()))];
-  const points = await HandoverPointModel.find({ _id: { $in: pointIds } }).select('code').lean();
+  const points = await HandoverPointModel.find({ _id: { $in: pointIds } })
+    .select('code descriptionAr handoverStatus readinessStatus operationStatus')
+    .lean();
+  for (const point of points) await backfillLeanPointStatusFields(point);
   const pointCodeById = new Map(points.map((point) => [point._id.toString(), point.code]));
+  const pointLabelsById = new Map(
+    points.map((point) => [point._id.toString(), pointStatusLabels(point)]),
+  );
   const names = await loadNameMaps();
   const now = Date.now();
-  const rows = obstacles.map((obstacle) => toObstacleReportRow(obstacle, pointCodeById, names, now));
+  const rows = obstacles.map((obstacle) =>
+    toObstacleReportRow(obstacle, pointCodeById, names, now, pointLabelsById),
+  );
 
   const byStatus = Object.fromEntries(OBSTACLE_STATUSES.map((s) => [s, 0])) as Record<
     ObstacleStatus,
@@ -617,6 +669,9 @@ function buildDailyHandoverWorkbook(data: DailyHandoverReportData): Promise<Buff
     sheet.addRow([
       'كود النقطة',
       'النقطة',
+      'حالة الاستلام',
+      'الجاهزية',
+      'حالة التشغيل',
       'المبنى',
       'النظام',
       'المفتش',
@@ -630,6 +685,9 @@ function buildDailyHandoverWorkbook(data: DailyHandoverReportData): Promise<Buff
     sheet.addRow([
       row.pointCode,
       row.pointTitleAr,
+      row.pointHandoverStatusLabelAr,
+      row.pointReadinessStatusLabelAr,
+      row.pointOperationStatusLabelAr,
       row.buildingNameAr,
       row.systemNameAr,
       row.inspectorNameAr,
@@ -686,6 +744,9 @@ function buildObstaclesWorkbook(data: ObstaclesReportData): Promise<Buffer> {
     sheet.addRow([
       'الكود',
       'نقطة الفحص',
+      'حالة الاستلام',
+      'الجاهزية',
+      'حالة التشغيل',
       'المبنى',
       'النظام',
       'التصنيف',
@@ -706,6 +767,9 @@ function buildObstaclesWorkbook(data: ObstaclesReportData): Promise<Buffer> {
     sheet.addRow([
       row.code,
       row.pointCode,
+      row.pointHandoverStatusLabelAr,
+      row.pointReadinessStatusLabelAr,
+      row.pointOperationStatusLabelAr,
       row.buildingNameAr,
       row.systemNameAr,
       row.categoryAr,

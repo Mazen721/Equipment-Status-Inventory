@@ -146,6 +146,10 @@ export interface ReportMeta {
 export interface DailyHandoverInspectionRow {
   pointCode: string;
   pointTitleAr: string;
+  /** The point's three status dimensions as Arabic labels ('' when unset). */
+  pointHandoverStatusLabelAr: string;
+  pointReadinessStatusLabelAr: string;
+  pointOperationStatusLabelAr: string;
   buildingNameAr: string;
   systemNameAr: string;
   inspectorNameAr: string;
@@ -185,6 +189,10 @@ export interface DailyHandoverReportData {
 export interface ObstacleReportRow {
   code: string;
   pointCode: string;
+  /** The point's three status dimensions as Arabic labels ('' when unset). */
+  pointHandoverStatusLabelAr: string;
+  pointReadinessStatusLabelAr: string;
+  pointOperationStatusLabelAr: string;
   buildingNameAr: string;
   systemNameAr: string;
   categoryAr: string;

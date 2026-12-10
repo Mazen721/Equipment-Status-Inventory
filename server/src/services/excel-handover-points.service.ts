@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import type { ClientSession, Types } from 'mongoose';
-import type { HandoverPointImportResult } from 'shared';
+import { parsePointStatusText, type HandoverPointImportResult } from 'shared';
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel } from '../models/building.model.js';
 import { HandoverPlanModel } from '../models/handover-plan.model.js';
@@ -190,6 +190,10 @@ export async function importHandoverPointsWorkbook(
       fail('توجد نقطة استلام بهذا الكود بالفعل');
       continue;
     }
+    // Imported descriptions carrying the legacy three-status segment land
+    // in the proper fields, exactly like the read-time backfill.
+    const rawDescription = cellText(row, columns.get('descriptionar'));
+    const parsed = parsePointStatusText(rawDescription);
     await HandoverPointModel.create(
       [
         {
@@ -199,10 +203,13 @@ export async function importHandoverPointsWorkbook(
           floorId,
           spaceId,
           titleAr,
-          descriptionAr: cellText(row, columns.get('descriptionar')),
+          descriptionAr: parsed?.remainingDescriptionAr ?? rawDescription,
           assignedInspectorId: assignedInspectorId ?? null,
           responsibleVendorId: responsibleVendorId ?? null,
           status: 'pending',
+          handoverStatus: parsed?.handoverStatus ?? null,
+          readinessStatus: parsed?.readinessStatus ?? null,
+          operationStatus: parsed?.operationStatus ?? null,
           revision: 1,
         },
       ],
