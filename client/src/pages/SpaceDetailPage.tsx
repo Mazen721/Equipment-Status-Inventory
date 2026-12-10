@@ -15,10 +15,13 @@ import {
 } from 'shared';
 import AuditTimeline from '../components/ui/AuditTimeline.js';
 import BidiLtr from '../components/ui/BidiLtr.js';
+import { CardsSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import { ApiError, apiGet, apiPatch } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
 import { canManageGovernance, canMutateRecords } from '../lib/permissions.js';
+import { getFloors } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 const inputStyle = {
   width: '100%',
@@ -93,16 +96,19 @@ export default function SpaceDetailPage({ spaceId }: { spaceId: string }) {
   const [peripheralsDirty, setPeripheralsDirty] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const { initialLoading, refreshing, run } = useLoadState();
 
-  const reload = useCallback(async () => {
-    const response = await apiGet<{ space: SpaceDetail }>(`/spaces/${spaceId}`);
-    setDetail(response.space);
-    const floorsResponse = await apiGet<{ floors: Floor[] }>(
-      `/buildings/${response.space.buildingId}/floors`,
-    );
-    setFloors(floorsResponse.floors);
-    setLoadFailed(false);
-  }, [spaceId]);
+  // Space → floors stays sequential: floors need the space's buildingId.
+  const reload = useCallback(
+    () =>
+      run(async () => {
+        const response = await apiGet<{ space: SpaceDetail }>(`/spaces/${spaceId}`);
+        setDetail(response.space);
+        setFloors(await getFloors(response.space.buildingId));
+        setLoadFailed(false);
+      }),
+    [spaceId, run],
+  );
 
   useEffect(() => {
     void reload().catch(() => setLoadFailed(true));
@@ -189,10 +195,10 @@ export default function SpaceDetailPage({ spaceId }: { spaceId: string }) {
       </div>
     );
   }
-  if (detail == null) {
+  if (initialLoading || detail == null) {
     return (
-      <div className="card" style={{ marginTop: '20px', color: 'var(--color-text-secondary)' }}>
-        جارٍ تحميل ملف الفراغ…
+      <div style={{ marginTop: '20px' }}>
+        <CardsSkeleton labelAr="جارٍ تحميل ملف الفراغ" />
       </div>
     );
   }
@@ -204,6 +210,7 @@ export default function SpaceDetailPage({ spaceId }: { spaceId: string }) {
           عودة إلى المباني والفراغات
         </button>
       </div>
+      <UpdatingIndicator visible={refreshing} />
 
       <section className="card" aria-label="بيانات الفراغ">
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>

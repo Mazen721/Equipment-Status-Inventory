@@ -13,7 +13,8 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import { notFoundError } from '../middleware/error-handler.js';
-import { ObstacleModel } from '../models/obstacle.model.js';
+import { HandoverPointModel } from '../models/handover-point.model.js';
+import { ObstacleModel, type ObstacleDocument } from '../models/obstacle.model.js';
 import type { AuditActor } from '../services/audit.service.js';
 import { toObstacleDTO } from '../services/handover-dto.js';
 import {
@@ -56,8 +57,30 @@ obstaclesRouter.get('/', async (req, res, next) => {
       filter.status = { $in: ['open', 'in_progress', 'awaiting_retest'] };
       filter.targetDeadline = { $lt: new Date() };
     }
-    const obstacles = await ObstacleModel.find(filter).sort({ reportedAt: -1 });
-    res.json({ obstacles: obstacles.map(toObstacleDTO) });
+    const obstacles = (await ObstacleModel.find(filter)
+      .sort({ reportedAt: -1 })
+      .lean()) as unknown as ObstacleDocument[];
+    // One batched lean lookup embeds each obstacle's point code + assignee;
+    // the client previously fetched the whole points list for these two
+    // fields alone.
+    const pointIds = [...new Set(obstacles.map((o) => o.handoverPointId.toString()))];
+    const points =
+      pointIds.length === 0
+        ? []
+        : await HandoverPointModel.find({ _id: { $in: pointIds } })
+            .select('code assignedInspectorId')
+            .lean();
+    const pointById = new Map(points.map((point) => [point._id.toString(), point]));
+    res.json({
+      obstacles: obstacles.map((obstacle) => {
+        const point = pointById.get(obstacle.handoverPointId.toString());
+        return {
+          ...toObstacleDTO(obstacle),
+          pointCode: point?.code,
+          pointAssignedInspectorId: point?.assignedInspectorId?.toString() ?? null,
+        };
+      }),
+    });
   } catch (err) {
     next(err);
   }

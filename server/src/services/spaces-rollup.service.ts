@@ -34,7 +34,16 @@ export function emptySpaceRollupTotals(): SpaceRollupTotals {
   };
 }
 
-export function accumulateSpaceRollup(totals: SpaceRollupTotals, space: SpaceDocument): void {
+// Structural subset so read paths can feed lean+select rows: hydrating all
+// 241 space documents (22 attribute subdocuments each) cost ~108ms locally
+// vs ~9ms lean — the single biggest server-side page-load cost found in the
+// 2026-12-10 performance audit.
+export type SpaceRollupSource = Pick<
+  SpaceDocument,
+  'buildingId' | 'attributes' | 'peripheralsSummary'
+>;
+
+export function accumulateSpaceRollup(totals: SpaceRollupTotals, space: SpaceRollupSource): void {
   totals.totalSpaces += 1;
   const screen = space.attributes.interactiveScreen;
   if (screen?.state === 'operating') {
@@ -58,7 +67,7 @@ export function accumulateSpaceRollup(totals: SpaceRollupTotals, space: SpaceDoc
   }
 }
 
-export function computeSpaceRollupTotals(spaces: readonly SpaceDocument[]): SpaceRollupTotals {
+export function computeSpaceRollupTotals(spaces: readonly SpaceRollupSource[]): SpaceRollupTotals {
   const totals = emptySpaceRollupTotals();
   for (const space of spaces) accumulateSpaceRollup(totals, space);
   return totals;
@@ -79,8 +88,10 @@ export function toBuildingReadinessRollup(totals: SpaceRollupTotals): BuildingRe
 /** Per-building rollups + campus totals across non-archived spaces. */
 export async function loadSpacesRollups(): Promise<SpacesRollupsResponse> {
   const [buildings, spaces] = await Promise.all([
-    BuildingModel.find({ isArchived: false }).sort({ sortOrder: 1 }),
-    SpaceModel.find({ isArchived: false }),
+    BuildingModel.find({ isArchived: false }).sort({ sortOrder: 1 }).select('code nameAr').lean(),
+    SpaceModel.find({ isArchived: false })
+      .select('buildingId attributes peripheralsSummary')
+      .lean(),
   ]);
   const totalsByBuildingId = new Map<string, SpaceRollupTotals>();
   const campus = emptySpaceRollupTotals();

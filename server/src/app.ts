@@ -48,6 +48,11 @@ export function createApp(): Express {
   app.use(compression());
   app.use(
     cors({
+      // Cache preflights for a day (browsers cap lower): the Authorization
+      // header makes every API call preflighted, and without max-age the
+      // browser re-runs OPTIONS before nearly every request — an extra
+      // Egypt→Railway round trip per call on the live site.
+      maxAge: 86_400,
       origin: (origin, callback) => {
         // Non-browser callers (health probes, curl) send no Origin header.
         callback(null, origin == null || isAllowedOrigin(origin));

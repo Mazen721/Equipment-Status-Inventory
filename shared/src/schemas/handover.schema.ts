@@ -214,6 +214,12 @@ export const obstacleSchema = z.object({
   conflictResolvedById: objectId.optional(),
   conflictResolvedAt: z.coerce.date().optional(),
   conflictResolution: z.enum(['confirmed', 'discarded']).nullable().optional(),
+  // Embedded by the obstacles list endpoint so the obstacles page does not
+  // need to download the entire handover-points list just to label rows
+  // and gate the retest button (2026-12-10 perf audit: that was a ~320KB
+  // payload at production-shaped volume).
+  pointCode: z.string().optional(),
+  pointAssignedInspectorId: objectId.nullable().optional(),
   // Computed at read time (data-model.md §2.8 virtual fields).
   isOverdue: z.boolean().optional(),
   closureDurationDays: z.number().int().min(0).nullable().optional(),

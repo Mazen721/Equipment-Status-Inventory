@@ -42,8 +42,8 @@ import {
   toObstacleDTO,
 } from '../services/handover-dto.js';
 import {
+  backfillLeanPointStatusFieldsMany,
   backfillPointStatusFields,
-  backfillPointStatusFieldsMany,
 } from '../services/point-status-backfill.js';
 
 export const handoverPointsRouter = Router();
@@ -109,11 +109,15 @@ handoverPointsRouter.get('/', async (req, res, next) => {
     }
     const includeArchived = query.includeArchived && authReq.user.role === 'admin';
     if (!includeArchived) filter.isArchived = false;
-    const fetched = await HandoverPointModel.find(filter).sort({ code: 1 });
+    // Lean rows: hydrating every point document on each list read was pure
+    // overhead (DTO mapping only reads fields).
+    const fetched = (await HandoverPointModel.find(filter)
+      .sort({ code: 1 })
+      .lean()) as unknown as HandoverPointDocument[];
     // Lazy backfill before dimension filtering: legacy points still carry
     // the three statuses inside the description, so a Mongo-side filter on
     // the new fields would silently miss them on first read.
-    await backfillPointStatusFieldsMany(fetched);
+    await backfillLeanPointStatusFieldsMany(fetched);
     const points = fetched.filter(
       (point) =>
         (query.handoverStatus == null || point.handoverStatus === query.handoverStatus) &&
@@ -132,10 +136,12 @@ handoverPointsRouter.get('/', async (req, res, next) => {
     const [activeObstacles, lockingPlans] = await Promise.all([
       pointIds.length === 0
         ? Promise.resolve([] as ObstacleDocument[])
-        : ObstacleModel.find({
+        : (ObstacleModel.find({
             handoverPointId: { $in: pointIds },
             status: { $in: ACTIVE_OBSTACLE_STATUSES },
-          }).sort({ reportedAt: 1 }),
+          })
+            .sort({ reportedAt: 1 })
+            .lean() as unknown as Promise<ObstacleDocument[]>),
       pairKeys.length === 0
         ? Promise.resolve([])
         : HandoverPlanModel.find({

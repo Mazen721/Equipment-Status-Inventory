@@ -8,10 +8,15 @@ import {
   type ReadinessItemView,
   type ReadinessOverviewResponse,
   type ReadinessResponse,
-  type UserRole,
+  type UserDirectoryItemDTO,
   type VendorListItem,
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
+import {
+  CardsSkeleton,
+  TableSkeleton,
+  UpdatingIndicator,
+} from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import ProgressBar, { type ProgressBarTone } from '../components/ui/ProgressBar.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
@@ -25,6 +30,8 @@ import {
   saveDownloadedFile,
 } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
+import { getUserDirectory, getVendors } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 const inputStyle = {
   width: '100%',
@@ -105,12 +112,6 @@ function liveMetricText(item: ReadinessItemView): string | null {
   return `${READINESS_LIVE_METRIC_LABELS_AR[item.liveMetricKey]}: ${item.liveValue}${suffix}`;
 }
 
-interface DirectoryUser {
-  id: string;
-  fullNameAr: string;
-  role: UserRole;
-}
-
 export default function DigitalReadinessPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -122,17 +123,24 @@ export default function DigitalReadinessPage() {
   const [editingItem, setEditingItem] = useState<ReadinessItemView | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const { initialLoading, refreshing, run } = useLoadState();
+
   const reload = useCallback(async () => {
-    try {
-      const data = await apiGet<ReadinessOverviewResponse>(
-        `/readiness${isAdmin ? '?includeArchived=true' : ''}`,
-      );
-      setOverview(data);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof ApiError ? err.message : 'تعذر تحميل تقييم الجاهزية');
-    }
-  }, [isAdmin]);
+    // Wrapped so the first settle ends the skeleton (success or failure —
+    // the error card replaces it) and later reloads keep the current
+    // overview on screen behind the updating indicator.
+    await run(async () => {
+      try {
+        const data = await apiGet<ReadinessOverviewResponse>(
+          `/readiness${isAdmin ? '?includeArchived=true' : ''}`,
+        );
+        setOverview(data);
+        setLoadError(null);
+      } catch (err) {
+        setLoadError(err instanceof ApiError ? err.message : 'تعذر تحميل تقييم الجاهزية');
+      }
+    });
+  }, [isAdmin, run]);
 
   useEffect(() => {
     void reload();
@@ -182,6 +190,7 @@ export default function DigitalReadinessPage() {
     return (
       <div className="card" style={{ marginTop: '20px' }}>
         <h1 className="type-h1" style={{ color: 'var(--color-text-primary)' }}>جاهزية التحول الرقمي</h1>
+        <UpdatingIndicator visible={refreshing} />
         <p style={{ color: 'var(--color-danger, #dc2626)' }}>{loadError}</p>
         <button type="button" className="btn btn-secondary" onClick={() => void reload()}>
           إعادة المحاولة
@@ -189,10 +198,13 @@ export default function DigitalReadinessPage() {
       </div>
     );
   }
-  if (overview == null) {
+  if (overview == null || initialLoading) {
     return (
-      <div className="card" style={{ marginTop: '20px' }}>
-        <p style={{ color: 'var(--color-text-secondary)' }}>جارٍ تحميل تقييم الجاهزية…</p>
+      <div style={{ marginTop: '20px' }}>
+        <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', margin: '0 0 16px' }}>
+          جاهزية التحول الرقمي
+        </h1>
+        <CardsSkeleton />
       </div>
     );
   }
@@ -201,6 +213,7 @@ export default function DigitalReadinessPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '20px' }}>
+      <UpdatingIndicator visible={refreshing} />
       <div className="card">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
@@ -675,7 +688,7 @@ function ItemEditor({
     remediationStatus: remediation?.status ?? '',
   });
   const [documents, setDocuments] = useState<EngineeringDocumentView[]>([]);
-  const [directory, setDirectory] = useState<DirectoryUser[]>([]);
+  const [directory, setDirectory] = useState<UserDirectoryItemDTO[]>([]);
   const [vendors, setVendors] = useState<VendorListItem[]>([]);
   const [evidenceTitle, setEvidenceTitle] = useState('');
   const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
@@ -683,22 +696,26 @@ function ItemEditor({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
+  const { initialLoading: listsInitialLoading, run: runListsLoad } = useLoadState();
+
   useEffect(() => {
-    void (async () => {
+    // Documents stay a direct fetch; directory/vendors come from the
+    // session reference cache. All three still load in parallel.
+    void runListsLoad(async () => {
       try {
-        const [docs, usersResponse, vendorsResponse] = await Promise.all([
+        const [docs, loadedDirectory, loadedVendors] = await Promise.all([
           apiGet<EngineeringDocumentView[]>('/documents'),
-          apiGet<{ directory: DirectoryUser[] }>('/users/directory'),
-          apiGet<{ vendors: VendorListItem[] }>('/vendors'),
+          getUserDirectory(),
+          getVendors(),
         ]);
         setDocuments(docs);
-        setDirectory(usersResponse.directory);
-        setVendors(vendorsResponse.vendors);
+        setDirectory(loadedDirectory);
+        setVendors(loadedVendors);
       } catch {
         setError('تعذر تحميل قوائم الأدلة والمسؤولين');
       }
-    })();
-  }, []);
+    });
+  }, [runListsLoad]);
 
   const set = <K extends keyof ItemFormState>(key: K, value: ItemFormState[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -815,23 +832,29 @@ function ItemEditor({
         </div>
         <fieldset style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '10px 12px' }}>
           <legend style={{ fontSize: '13px', fontWeight: 700 }}>مستندات الأدلة</legend>
-          {documents.length === 0 && (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-secondary)' }}>لا توجد مستندات مسجلة بعد — ارفع مستنداً جديداً بالأسفل.</p>
+          {listsInitialLoading ? (
+            <TableSkeleton rows={2} />
+          ) : (
+            <>
+              {documents.length === 0 && (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-secondary)' }}>لا توجد مستندات مسجلة بعد — ارفع مستنداً جديداً بالأسفل.</p>
+              )}
+              {documents.map((document) => {
+                const documentId = document.id;
+                if (documentId == null) return null;
+                return (
+                  <label key={documentId} style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '14px', padding: '4px 0' }}>
+                    <input
+                      type="checkbox"
+                      checked={form.evidenceDocumentIds.includes(documentId)}
+                      onChange={() => toggleEvidence(documentId)}
+                    />
+                    {document.titleAr} (<BidiLtr>{document.code}</BidiLtr>)
+                  </label>
+                );
+              })}
+            </>
           )}
-          {documents.map((document) => {
-            const documentId = document.id;
-            if (documentId == null) return null;
-            return (
-              <label key={documentId} style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '14px', padding: '4px 0' }}>
-                <input
-                  type="checkbox"
-                  checked={form.evidenceDocumentIds.includes(documentId)}
-                  onChange={() => toggleEvidence(documentId)}
-                />
-                {document.titleAr} (<BidiLtr>{document.code}</BidiLtr>)
-              </label>
-            );
-          })}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
             <input
               style={inputStyle}

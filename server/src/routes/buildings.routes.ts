@@ -19,6 +19,7 @@ import {
   requireRole,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
+import { referenceDataCache } from '../middleware/cache.js';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
 import { BuildingModel, type BuildingDocument } from '../models/building.model.js';
 import { FloorModel, type FloorDocument } from '../models/floor.model.js';
@@ -80,7 +81,7 @@ async function findBuildingOr404(
   return building;
 }
 
-buildingsRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, next) => {
+buildingsRouter.get('/', requireAuth, requirePasswordChanged, referenceDataCache, async (req, res, next) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const query = buildingsQuerySchema.parse(req.query);
@@ -88,8 +89,10 @@ buildingsRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, n
     // explicitly asks for them (data-model.md §1.4).
     const includeArchived = query.includeArchived && authReq.user.role === 'admin';
     const [buildings, floors, rollups, pointCounts] = await Promise.all([
-      BuildingModel.find(includeArchived ? {} : { isArchived: false }).sort({ sortOrder: 1 }),
-      FloorModel.find(),
+      BuildingModel.find(includeArchived ? {} : { isArchived: false })
+        .sort({ sortOrder: 1 })
+        .lean() as unknown as Promise<BuildingDocument[]>,
+      FloorModel.find().select('buildingId').lean(),
       loadSpacesRollups(),
       HandoverPointModel.aggregate<{ _id: unknown; total: number; passed: number }>([
         { $match: { isArchived: false } },

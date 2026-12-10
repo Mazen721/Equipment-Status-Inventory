@@ -15,7 +15,10 @@ import {
   type VendorListItem,
 } from 'shared';
 import ReportSheet from '../components/reports/ReportSheet.js';
+import { UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import { ApiError, apiDownload, apiGet, saveDownloadedFile } from '../lib/api-client.js';
+import { getBuildings, getSystems, getVendors } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 // Official Reports Center (FR-023, T067): parameter filters per report,
 // live A4 print preview of the /data payload (printed via @media print —
@@ -114,10 +117,11 @@ export default function ReportsCenterPage() {
     filters: EMPTY_FILTERS,
   });
   const [data, setData] = useState<AnyReportData | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
 
+  const { initialLoading: refsInitialLoading, run: runRefs } = useLoadState();
   const [buildings, setBuildings] = useState<BuildingListItem[]>([]);
   const [systems, setSystems] = useState<SystemCategory[]>([]);
   const [vendors, setVendors] = useState<VendorListItem[]>([]);
@@ -139,23 +143,23 @@ export default function ReportsCenterPage() {
   }, [location.search]);
 
   useEffect(() => {
-    void (async () => {
+    void runRefs(async () => {
       try {
         const [buildingsRes, systemsRes, vendorsRes, plansRes] = await Promise.all([
-          apiGet<{ buildings: BuildingListItem[] }>('/buildings'),
-          apiGet<{ systems: SystemCategory[] }>('/systems'),
-          apiGet<{ vendors: VendorListItem[] }>('/vendors'),
+          getBuildings(),
+          getSystems(),
+          getVendors(),
           apiGet<{ plans: HandoverPlanListItem[] }>('/handover-plans'),
         ]);
-        setBuildings(buildingsRes.buildings);
-        setSystems(systemsRes.systems);
-        setVendors(vendorsRes.vendors);
+        setBuildings(buildingsRes);
+        setSystems(systemsRes);
+        setVendors(vendorsRes);
         setPlans(plansRes.plans.filter((plan) => plan.approvalStatus === 'approved'));
       } catch {
         // Filter option lists are auxiliary; the report itself reports errors.
       }
-    })();
-  }, []);
+    });
+  }, [runRefs]);
 
   const loadSequence = useRef(0);
   const loadReport = useCallback(async (type: ReportType, activeFilters: ReportFilters) => {
@@ -298,6 +302,7 @@ export default function ReportsCenterPage() {
             <Field labelAr="خطة الاستلام المعتمدة">
               <select
                 style={inputStyle}
+                disabled={refsInitialLoading}
                 value={filters.handoverPlanId}
                 onChange={(event) =>
                   setFilters({ ...filters, handoverPlanId: event.target.value })
@@ -318,6 +323,7 @@ export default function ReportsCenterPage() {
             <Field labelAr="المبنى">
               <select
                 style={inputStyle}
+                disabled={refsInitialLoading}
                 value={filters.buildingId}
                 onChange={(event) => setFilters({ ...filters, buildingId: event.target.value })}
               >
@@ -335,6 +341,7 @@ export default function ReportsCenterPage() {
             <Field labelAr="النظام">
               <select
                 style={inputStyle}
+                disabled={refsInitialLoading}
                 value={filters.systemId}
                 onChange={(event) => setFilters({ ...filters, systemId: event.target.value })}
               >
@@ -401,6 +408,7 @@ export default function ReportsCenterPage() {
             <Field labelAr="المقاول">
               <select
                 style={inputStyle}
+                disabled={refsInitialLoading}
                 value={filters.vendorId}
                 onChange={(event) => setFilters({ ...filters, vendorId: event.target.value })}
               >
@@ -430,7 +438,12 @@ export default function ReportsCenterPage() {
       {isLoading && data == null ? (
         <div className="skeleton-block" style={{ height: '420px' }} aria-label="جارٍ تحميل التقرير" />
       ) : data != null ? (
-        <ReportSheet data={data} />
+        <div>
+          <div className="no-print">
+            <UpdatingIndicator visible={isLoading} />
+          </div>
+          <ReportSheet data={data} />
+        </div>
       ) : (
         !isLoading &&
         loadError == null && (

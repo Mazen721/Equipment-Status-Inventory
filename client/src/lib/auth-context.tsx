@@ -2,6 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { UserRole } from 'shared';
 import { wipeOfflineDatabase } from '../offline/db.js';
 import { apiGet, apiPost, clearStoredToken, getStoredToken, storeToken } from './api-client.js';
+import {
+  clearReferenceData,
+  getBuildings,
+  getSystems,
+  getUserDirectory,
+  getVendors,
+} from './reference-data.js';
 
 export interface SessionUser {
   id: string;
@@ -51,6 +58,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsRestoring(false);
         return;
       }
+      // Overlap reference-data fetches with session restore: pages block
+      // on isRestoring, so without this the first screen pays the auth
+      // round trip and THEN the reference round trips sequentially.
+      // Failures are swallowed here; pages surface their own errors and
+      // the cache evicts failed promises.
+      for (const load of [getBuildings, getSystems, getVendors, getUserDirectory]) {
+        void load().catch(() => undefined);
+      }
       try {
         const session = await apiGet<SessionResponse>('/auth/me');
         if (!cancelled) {
@@ -59,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         clearStoredToken();
+        clearReferenceData();
         if (!cancelled) setUser(null);
       } finally {
         if (!cancelled) setIsRestoring(false);
@@ -103,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Local logout always wins: token and offline data are wiped regardless.
     }
     clearStoredToken();
+    clearReferenceData();
     await wipeOfflineDatabase();
     setUser(null);
     setUnreadCount(0);

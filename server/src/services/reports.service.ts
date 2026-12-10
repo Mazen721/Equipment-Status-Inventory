@@ -60,7 +60,7 @@ import {
   loadSpaceSurveyExportRows,
   spaceAttributeCellText,
 } from './excel-spaces.service.js';
-import { backfillLeanPointStatusFields } from './point-status-backfill.js';
+import { backfillLeanPointStatusFieldsMany } from './point-status-backfill.js';
 import { computeLiveMetrics, computeReadinessScores } from './readiness-metrics.service.js';
 
 /** The point's three status dimensions as Arabic labels ('' when unset). */
@@ -165,10 +165,12 @@ async function buildDailyHandoverReport(
   const records = await InspectionRecordModel.find({
     syncedAt: inDay,
     syncOutcome: { $ne: 'duplicate_noop' },
-  }).sort({ syncedAt: 1 });
+  })
+    .sort({ syncedAt: 1 })
+    .lean();
   const pointIds = [...new Set(records.map((record) => record.handoverPointId.toString()))];
   const points = await HandoverPointModel.find({ _id: { $in: pointIds } }).lean();
-  for (const point of points) await backfillLeanPointStatusFields(point);
+  await backfillLeanPointStatusFieldsMany(points);
   const pointById = new Map(points.map((point) => [point._id.toString(), point]));
   const visibleRecords = records.filter((record) => {
     const point = pointById.get(record.handoverPointId.toString());
@@ -182,7 +184,7 @@ async function buildDailyHandoverReport(
   if (query.buildingId != null) obstacleFilter.buildingId = query.buildingId;
   if (query.systemId != null) obstacleFilter.systemId = query.systemId;
   if (query.vendorId != null) obstacleFilter.responsibleVendorId = query.vendorId;
-  const newObstacles = await ObstacleModel.find(obstacleFilter).sort({ reportedAt: 1 });
+  const newObstacles = await ObstacleModel.find(obstacleFilter).sort({ reportedAt: 1 }).lean();
   const names = await loadNameMaps();
   const pointCodeById = new Map(points.map((point) => [point._id.toString(), point.code]));
   const obstaclePointIds = newObstacles
@@ -291,12 +293,12 @@ async function buildObstaclesReport(
   if (query.dateTo != null) reportedAt.$lt = new Date(startOfUtcDay(query.dateTo).getTime() + DAY_MS);
   if (Object.keys(reportedAt).length > 0) filter.reportedAt = reportedAt;
 
-  const obstacles = await ObstacleModel.find(filter).sort({ reportedAt: -1 });
+  const obstacles = await ObstacleModel.find(filter).sort({ reportedAt: -1 }).lean();
   const pointIds = [...new Set(obstacles.map((o) => o.handoverPointId.toString()))];
   const points = await HandoverPointModel.find({ _id: { $in: pointIds } })
     .select('code descriptionAr handoverStatus readinessStatus operationStatus')
     .lean();
-  for (const point of points) await backfillLeanPointStatusFields(point);
+  await backfillLeanPointStatusFieldsMany(points);
   const pointCodeById = new Map(points.map((point) => [point._id.toString(), point.code]));
   const pointLabelsById = new Map(
     points.map((point) => [point._id.toString(), pointStatusLabels(point)]),
@@ -533,7 +535,7 @@ async function buildMohesrReadinessReport(
 ): Promise<MohesrReadinessReportData> {
   const [assessment, items, liveMetrics] = await Promise.all([
     ReadinessAssessmentModel.findOne().lean(),
-    ReadinessItemModel.find({ isArchived: false }).sort({ sortOrder: 1 }),
+    ReadinessItemModel.find({ isArchived: false }).sort({ sortOrder: 1 }).lean(),
     computeLiveMetrics(),
   ]);
   const { sectionScores, subTableScores, totals } = computeReadinessScores(items);

@@ -25,7 +25,22 @@ interface JwtPayload {
   demo?: boolean;
 }
 
-export function toUserDTO(user: UserDocument): UserDTO {
+export type UserDTOSource = Pick<
+  UserDocument,
+  | '_id'
+  | 'email'
+  | 'username'
+  | 'fullNameAr'
+  | 'titleAr'
+  | 'role'
+  | 'phone'
+  | 'isActive'
+  | 'mustChangePassword'
+  | 'createdAt'
+  | 'updatedAt'
+>;
+
+export function toUserDTO(user: UserDTOSource): UserDTO {
   return {
     id: user._id.toString(),
     email: user.email,
@@ -72,7 +87,9 @@ export async function requireAuth(
     } catch {
       throw unauthorizedError('انتهت صلاحية جلسة الدخول، سجّل الدخول من جديد');
     }
-    const user = await UserModel.findById(payload.sub);
+    // Lean + no password hash: this lookup runs on EVERY authenticated
+    // request, so it stays as cheap as possible.
+    const user = await UserModel.findById(payload.sub).select('-passwordHash').lean();
     if (user == null || !user.isActive) {
       throw unauthorizedError('الحساب غير موجود أو تم إيقافه');
     }

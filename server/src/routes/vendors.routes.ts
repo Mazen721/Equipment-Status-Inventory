@@ -14,6 +14,7 @@ import {
   requireRole,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
+import { referenceDataCache } from '../middleware/cache.js';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
 import { EquipmentItemModel } from '../models/equipment-item.model.js';
 import { HandoverPointModel } from '../models/handover-point.model.js';
@@ -69,12 +70,12 @@ function toObstacleLink(obstacle: ObstacleDocument): VendorObstacleLink {
   };
 }
 
-vendorsRouter.get('/', requireAuth, requirePasswordChanged, async (_req, res, next) => {
+vendorsRouter.get('/', requireAuth, requirePasswordChanged, referenceDataCache, async (_req, res, next) => {
   try {
     // Constant query count: one grouped aggregation per linked collection,
     // then the counts are joined in memory — never 4 countDocuments per vendor.
     const [vendors, equipmentCounts, pointCounts, obstacleCounts] = await Promise.all([
-      VendorModel.find().sort({ name: 1 }),
+      VendorModel.find().sort({ name: 1 }).lean() as unknown as Promise<VendorDocument[]>,
       EquipmentItemModel.aggregate<{ _id: unknown; count: number }>([
         { $match: { isArchived: false, responsibleVendorId: { $ne: null } } },
         { $group: { _id: '$responsibleVendorId', count: { $sum: 1 } } },
@@ -142,7 +143,7 @@ vendorsRouter.get('/:id', requireAuth, requirePasswordChanged, async (req, res, 
       HandoverPointModel.find({ responsibleVendorId: vendorId, isArchived: false })
         .sort({ code: 1 })
         .lean(),
-      ObstacleModel.find({ responsibleVendorId: vendorId }).sort({ reportedAt: -1 }),
+      ObstacleModel.find({ responsibleVendorId: vendorId }).sort({ reportedAt: -1 }).lean(),
     ]);
     const detail: VendorDetail = {
       ...toVendorDTO(vendor),

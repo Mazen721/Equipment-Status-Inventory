@@ -5,7 +5,6 @@ import {
   OBSTACLE_STATUS_BADGES,
   type BuildingListItem,
   type HandoverPointDetail,
-  type HandoverPointListItem,
   type Obstacle,
   type ObstacleSeverity,
   type ObstacleStatus,
@@ -13,10 +12,13 @@ import {
   type VendorListItem,
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
+import { CardsSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import { ApiError, apiGet, apiPatch, apiPost } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
+import { getBuildings, getSystems, getVendors } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 import { enqueueOfflineOperation, pushOfflineToast } from '../offline/use-offline-sync.js';
 
 // DESIGN.md §9.2 + §10.5 — Obstacles & Snag Lifecycle: filterable lifecycle
@@ -66,7 +68,6 @@ function formatDate(value: string | Date | undefined): string {
 export default function ObstaclesPage() {
   const { user } = useAuth();
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
-  const [pointsById, setPointsById] = useState<Map<string, HandoverPointListItem>>(new Map());
   const [buildings, setBuildings] = useState<BuildingListItem[]>([]);
   const [systems, setSystems] = useState<SystemCategory[]>([]);
   const [vendors, setVendors] = useState<VendorListItem[]>([]);
@@ -87,8 +88,9 @@ export default function ObstaclesPage() {
   const [retestNotes, setRetestNotes] = useState('');
   const [retestPhotos, setRetestPhotos] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
+  const { initialLoading, refreshing, run } = useLoadState();
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => run(async () => {
     try {
       const params = new URLSearchParams();
       if (filters.status === 'overdue') params.set('overdueOnly', 'true');
@@ -103,7 +105,7 @@ export default function ObstaclesPage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر تحميل المعوقات');
     }
-  }, [filters]);
+  }), [filters, run]);
 
   useEffect(() => {
     void load();
@@ -113,18 +115,17 @@ export default function ObstaclesPage() {
     let cancelled = false;
     async function loadRefs() {
       try {
-        const [pointsResponse, buildingsResponse, systemsResponse, vendorsResponse] =
-          await Promise.all([
-            apiGet<{ points: HandoverPointListItem[] }>('/handover-points'),
-            apiGet<{ buildings: BuildingListItem[] }>('/buildings'),
-            apiGet<{ systems: SystemCategory[] }>('/systems'),
-            apiGet<{ vendors: VendorListItem[] }>('/vendors'),
-          ]);
+        // Point code/assignee now arrive embedded in each obstacle DTO;
+        // this page used to download the entire points list for them.
+        const [buildingsList, systemsList, vendorsList] = await Promise.all([
+          getBuildings(),
+          getSystems(),
+          getVendors(),
+        ]);
         if (cancelled) return;
-        setPointsById(new Map(pointsResponse.points.map((point) => [point.id ?? '', point])));
-        setBuildings(buildingsResponse.buildings);
-        setSystems(systemsResponse.systems);
-        setVendors(vendorsResponse.vendors);
+        setBuildings(buildingsList);
+        setSystems(systemsList);
+        setVendors(vendorsList);
       } catch {
         // Reference labels are best-effort; the obstacle list itself is the
         // primary content and reports its own errors above.
@@ -138,8 +139,7 @@ export default function ObstaclesPage() {
 
   const canRetestObstacle = (obstacle: Obstacle): boolean => {
     if (user?.role === 'admin') return true;
-    const point = pointsById.get(obstacle.handoverPointId);
-    return user != null && point?.assignedInspectorId === user.id;
+    return user != null && obstacle.pointAssignedInspectorId === user.id;
   };
 
   const transitionStatus = async (obstacle: Obstacle, status: 'in_progress' | 'awaiting_retest') => {
@@ -282,10 +282,14 @@ export default function ObstaclesPage() {
       </div>
 
       {error != null && <div className="card" style={{ color: 'var(--color-danger-fg)' }}>{error}</div>}
-      {obstacles.length === 0 && error == null && <div className="card">لا توجد معوقات مطابقة للتصفية الحالية.</div>}
+      <UpdatingIndicator visible={refreshing} />
+      {initialLoading ? (
+        <CardsSkeleton />
+      ) : (
+        <>
+          {obstacles.length === 0 && error == null && <div className="card">لا توجد معوقات مطابقة للتصفية الحالية.</div>}
 
-      {obstacles.map((obstacle) => {
-        const point = pointsById.get(obstacle.handoverPointId);
+          {obstacles.map((obstacle) => {
         const isActive = obstacle.status === 'open' || obstacle.status === 'in_progress' || obstacle.status === 'awaiting_retest';
         return (
           <article key={obstacle.id ?? obstacle.code} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -308,7 +312,7 @@ export default function ObstaclesPage() {
             <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>{obstacle.categoryAr}</div>
             <p style={{ margin: 0, color: 'var(--color-text-secondary)' }}>{obstacle.descriptionAr}</p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', fontSize: '13px', color: 'var(--color-text-secondary)' }}>
-              <span>نقطة الاستلام: <BidiLtr>{point?.code ?? '—'}</BidiLtr></span>
+              <span>نقطة الاستلام: <BidiLtr>{obstacle.pointCode ?? '—'}</BidiLtr></span>
               <span>المبنى: {buildingName(obstacle.buildingId)}</span>
               <span>النظام: {systemName(obstacle.systemId)}</span>
               <span>المقاول: {vendorName(obstacle.responsibleVendorId)}</span>
@@ -341,8 +345,10 @@ export default function ObstaclesPage() {
               )}
             </div>
           </article>
-        );
-      })}
+            );
+          })}
+        </>
+      )}
 
       <ModalOrSheet
         open={conflictTarget != null}

@@ -155,7 +155,9 @@ equipmentRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, n
         $lte: new Date(startOfToday.getTime() + 30 * 86_400_000),
       };
     }
-    const items = await EquipmentItemModel.find(filter).sort({ itemCode: 1 });
+    const items = (await EquipmentItemModel.find(filter)
+      .sort({ itemCode: 1 })
+      .lean()) as unknown as EquipmentItemDocument[];
     res.json({ items: items.map(toEquipmentDTO) });
   } catch (err) {
     next(err);

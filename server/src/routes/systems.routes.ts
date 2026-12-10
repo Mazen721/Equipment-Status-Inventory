@@ -11,6 +11,7 @@ import {
   requireRole,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
+import { referenceDataCache } from '../middleware/cache.js';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
 import {
   SystemCategoryModel,
@@ -46,9 +47,11 @@ async function findSystemOr404(
   return system;
 }
 
-systemsRouter.get('/', requireAuth, requirePasswordChanged, async (_req, res, next) => {
+systemsRouter.get('/', requireAuth, requirePasswordChanged, referenceDataCache, async (_req, res, next) => {
   try {
-    const systems = await SystemCategoryModel.find().sort({ domainGroup: 1, code: 1 });
+    const systems = (await SystemCategoryModel.find()
+      .sort({ domainGroup: 1, code: 1 })
+      .lean()) as unknown as SystemCategoryDocument[];
     res.json({ systems: systems.map(toSystemDTO) });
   } catch (err) {
     next(err);

@@ -129,6 +129,70 @@ async function toDocumentView(
   };
 }
 
+/**
+ * Batched list variant of toDocumentView: the per-document version issued
+ * up to 4 queries PER document (files + building + system + vendor), so a
+ * 100-document hub cost ~400 queries. This loads each relation once.
+ */
+async function toDocumentViews(
+  documents: EngineeringDocumentDocument[],
+): Promise<EngineeringDocumentView[]> {
+  const fileIds = [...new Set(documents.flatMap((d) => d.versions.map((v) => v.fileId)))];
+  const buildingIds = [...new Set(documents.flatMap((d) => (d.buildingId ? [d.buildingId] : [])))];
+  const systemIds = [...new Set(documents.flatMap((d) => (d.systemId ? [d.systemId] : [])))];
+  const vendorIds = [...new Set(documents.flatMap((d) => (d.vendorId ? [d.vendorId] : [])))];
+  const [files, buildings, systems, vendors] = await Promise.all([
+    fileIds.length > 0
+      ? StoredFileModel.find({ fileId: { $in: fileIds } }).select('fileId originalName').lean()
+      : [],
+    buildingIds.length > 0
+      ? BuildingModel.find({ _id: { $in: buildingIds } }).select('nameAr').lean()
+      : [],
+    systemIds.length > 0
+      ? SystemCategoryModel.find({ _id: { $in: systemIds } }).select('nameAr shortToken').lean()
+      : [],
+    vendorIds.length > 0
+      ? VendorModel.find({ _id: { $in: vendorIds } }).select('name').lean()
+      : [],
+  ]);
+  const nameByFileId = new Map(files.map((file) => [file.fileId, file.originalName]));
+  const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
+  const systemById = new Map(systems.map((sys) => [sys._id.toString(), sys]));
+  const vendorById = new Map(vendors.map((v) => [v._id.toString(), v]));
+  return documents.map((document) => {
+    const building = document.buildingId ? buildingById.get(document.buildingId.toString()) : undefined;
+    const system = document.systemId ? systemById.get(document.systemId.toString()) : undefined;
+    const vendor = document.vendorId ? vendorById.get(document.vendorId.toString()) : undefined;
+    return {
+      id: document._id.toString(),
+      code: document.code,
+      titleAr: document.titleAr,
+      docType: document.docType,
+      fileBadge: document.fileBadge,
+      buildingId: document.buildingId?.toString(),
+      systemId: document.systemId?.toString(),
+      vendorId: document.vendorId?.toString(),
+      currentVersion: document.currentVersion,
+      currentFileId: document.currentFileId,
+      versions: document.versions.map((version) => ({
+        version: version.version,
+        fileId: version.fileId,
+        originalName: nameByFileId.get(version.fileId) ?? version.fileId,
+        sizeBytes: version.sizeBytes,
+        uploadedById: version.uploadedById.toString(),
+        uploadedAt: version.uploadedAt,
+        changeNote: version.changeNote,
+      })),
+      seededFromSource: document.seededFromSource,
+      userModifiedAt: document.userModifiedAt,
+      buildingNameAr: building?.nameAr,
+      systemNameAr: system?.nameAr,
+      systemShortToken: system?.shortToken,
+      vendorNameAr: vendor?.name,
+    };
+  });
+}
+
 async function findDocumentOr404(
   id: string,
 ): Promise<mongoose.HydratedDocument<EngineeringDocumentDocument>> {
@@ -163,8 +227,10 @@ documentsRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, n
       const pattern = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [{ titleAr: pattern }, { code: pattern }];
     }
-    const documents = await EngineeringDocumentModel.find(filter).sort({ updatedAt: -1 });
-    res.json(await Promise.all(documents.map((document) => toDocumentView(document))));
+    const documents = (await EngineeringDocumentModel.find(filter)
+      .sort({ updatedAt: -1 })
+      .lean()) as unknown as EngineeringDocumentDocument[];
+    res.json(await toDocumentViews(documents));
   } catch (err) {
     next(err);
   }

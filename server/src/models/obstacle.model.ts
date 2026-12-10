@@ -94,6 +94,8 @@ obstacleSchema.index({ handoverPointId: 1, status: 1 });
 obstacleSchema.index({ status: 1, targetDeadline: 1 });
 obstacleSchema.index({ responsibleVendorId: 1, status: 1 });
 obstacleSchema.index({ buildingId: 1, systemId: 1, status: 1 });
+// List endpoint sorts newest-first; without this it was an in-memory SORT.
+obstacleSchema.index({ reportedAt: -1 });
 
 obstacleSchema.virtual('isOverdue').get(function isOverdueGetter(this: ObstacleDocument) {
   return computeObstacleIsOverdue(this.status, this.targetDeadline);

@@ -278,7 +278,9 @@ floorPlansRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, 
     const filter: Record<string, string> = {};
     if (query.buildingId != null && query.buildingId !== '') filter.buildingId = query.buildingId;
     if (query.floorId != null && query.floorId !== '') filter.floorId = query.floorId;
-    const plans = await FloorPlanModel.find(filter).sort({ updatedAt: -1 });
+    const plans = (await FloorPlanModel.find(filter)
+      .sort({ updatedAt: -1 })
+      .lean()) as unknown as FloorPlanDocument[];
     const fileInfo = await loadFileInfo(plans.flatMap((plan) => plan.versions.map((v) => v.fileId)));
     res.json(plans.map((plan) => toFloorPlanView(plan, fileInfo)));
   } catch (err) {

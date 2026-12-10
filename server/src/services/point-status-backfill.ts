@@ -20,10 +20,23 @@ import {
 // point, not a user edit, and must not invalidate offline baseRevision
 // operations captured against the point.
 
-function needsBackfill(point: HandoverPointDocument): boolean {
-  return (
-    point.handoverStatus == null && point.readinessStatus == null && point.operationStatus == null
-  );
+function needsBackfill(point: {
+  handoverStatus?: unknown;
+  readinessStatus?: unknown;
+  operationStatus?: unknown;
+  descriptionAr?: string;
+}): boolean {
+  if (
+    point.handoverStatus != null ||
+    point.readinessStatus != null ||
+    point.operationStatus != null
+  ) {
+    return false;
+  }
+  // Cheap substring guard: points whose description never carried the
+  // legacy segment (or carries an unrecognized variant) would otherwise
+  // pay a regex parse on every single list read, forever.
+  return point.descriptionAr?.includes('حالة الاستلام') ?? false;
 }
 
 /** Backfill one hydrated point in place; returns true when it changed. */
@@ -45,9 +58,10 @@ export async function backfillPointStatusFields(
 export async function backfillPointStatusFieldsMany(
   points: HydratedDocument<HandoverPointDocument>[],
 ): Promise<void> {
-  for (const point of points) {
-    await backfillPointStatusFields(point);
-  }
+  // Parallel, not sequential: the first list read after deploy may carry
+  // dozens of legacy points, and N sequential saves would stall the page
+  // for seconds. Points already carrying the fields skip instantly.
+  await Promise.all(points.map((point) => backfillPointStatusFields(point)));
 }
 
 /**
@@ -62,13 +76,7 @@ export async function backfillLeanPointStatusFields(point: {
   readinessStatus?: string | null;
   operationStatus?: string | null;
 }): Promise<void> {
-  if (
-    point.handoverStatus != null ||
-    point.readinessStatus != null ||
-    point.operationStatus != null
-  ) {
-    return;
-  }
+  if (!needsBackfill(point)) return;
   const parsed = parsePointStatusText(point.descriptionAr);
   if (parsed == null) return;
   await HandoverPointModel.updateOne(
@@ -91,4 +99,51 @@ export async function backfillLeanPointStatusFields(point: {
   point.readinessStatus = parsed.readinessStatus;
   point.operationStatus = parsed.operationStatus;
   point.descriptionAr = parsed.remainingDescriptionAr;
+}
+
+export interface LeanBackfillablePoint {
+  _id: { toString(): string };
+  descriptionAr?: string;
+  handoverStatus?: string | null;
+  readinessStatus?: string | null;
+  operationStatus?: string | null;
+}
+
+/**
+ * List-read backfill over lean rows: parse in memory, persist all changes
+ * in ONE bulkWrite (the hydrated variant issued one save per point), and
+ * mutate the lean rows so the response already carries the fields.
+ */
+export async function backfillLeanPointStatusFieldsMany(
+  points: LeanBackfillablePoint[],
+): Promise<void> {
+  const writes: Parameters<typeof HandoverPointModel.bulkWrite>[0] = [];
+  for (const point of points) {
+    if (!needsBackfill(point)) continue;
+    const parsed = parsePointStatusText(point.descriptionAr);
+    if (parsed == null) continue;
+    writes.push({
+      updateOne: {
+        filter: {
+          _id: point._id,
+          handoverStatus: null,
+          readinessStatus: null,
+          operationStatus: null,
+        },
+        update: {
+          $set: {
+            handoverStatus: parsed.handoverStatus,
+            readinessStatus: parsed.readinessStatus,
+            operationStatus: parsed.operationStatus,
+            descriptionAr: parsed.remainingDescriptionAr,
+          },
+        },
+      },
+    });
+    point.handoverStatus = parsed.handoverStatus;
+    point.readinessStatus = parsed.readinessStatus;
+    point.operationStatus = parsed.operationStatus;
+    point.descriptionAr = parsed.remainingDescriptionAr;
+  }
+  if (writes.length > 0) await HandoverPointModel.bulkWrite(writes);
 }

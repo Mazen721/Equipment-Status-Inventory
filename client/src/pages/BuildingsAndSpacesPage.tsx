@@ -16,11 +16,14 @@ import {
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
 import DataTableOrCards, { type DataColumn } from '../components/ui/DataTableOrCards.js';
+import { CardsSkeleton, TableSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import { ApiError, apiDownload, apiGet, apiPatch, apiPostForm, saveDownloadedFile } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
 import { canManageGovernance } from '../lib/permissions.js';
+import { getBuildings, getFloors, invalidateReferenceData } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 const inputStyle = {
   width: '100%',
@@ -117,19 +120,45 @@ export default function BuildingsAndSpacesPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  // Two load states: the buildings/rollups section and the spaces list
+  // settle independently, so neither skeleton may end on the other's fetch.
+  const {
+    initialLoading: buildingsInitialLoading,
+    refreshing: buildingsRefreshing,
+    run: runBuildingsLoad,
+  } = useLoadState();
+  const {
+    initialLoading: spacesInitialLoading,
+    refreshing: spacesRefreshing,
+    run: runSpacesLoad,
+  } = useLoadState();
 
   const loadBuildings = useCallback(async () => {
-    const response = await apiGet<{ buildings: BuildingListItem[] }>(
-      `/buildings${includeArchived && isAdmin ? '?includeArchived=true' : ''}`,
-    );
-    setBuildings(response.buildings);
+    // Default variant comes from the shared reference cache; the admin
+    // includeArchived variant is not cached and stays a direct fetch.
+    if (includeArchived && isAdmin) {
+      const response = await apiGet<{ buildings: BuildingListItem[] }>(
+        '/buildings?includeArchived=true',
+      );
+      setBuildings(response.buildings);
+    } else {
+      setBuildings(await getBuildings());
+    }
   }, [includeArchived, isAdmin]);
 
   const loadRollups = useCallback(async () => {
     setRollups(await apiGet<SpacesRollupsResponse>('/spaces/rollups'));
   }, []);
 
-  const loadSpaces = useCallback(async () => {
+  const loadBuildingsAndRollups = useCallback(
+    () =>
+      runBuildingsLoad(async () => {
+        await Promise.all([loadBuildings(), loadRollups()]);
+      }),
+    [loadBuildings, loadRollups, runBuildingsLoad],
+  );
+
+  const loadSpaces = useCallback(() => runSpacesLoad(async () => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (selectedBuildingId != null) params.set('buildingId', selectedBuildingId);
     if (attributeKey !== '' && attributeState !== '') {
@@ -143,18 +172,18 @@ export default function BuildingsAndSpacesPage() {
     );
     setSpaces(response.spaces);
     setSpacesTotal(response.total);
-  }, [page, selectedBuildingId, attributeKey, attributeState, appliedSearch, includeArchived, isAdmin]);
+  }), [page, selectedBuildingId, attributeKey, attributeState, appliedSearch, includeArchived, isAdmin, runSpacesLoad]);
 
   useEffect(() => {
     void (async () => {
       try {
-        await Promise.all([loadBuildings(), loadRollups()]);
+        await loadBuildingsAndRollups();
         setLoadFailed(false);
       } catch {
         setLoadFailed(true);
       }
     })();
-  }, [loadBuildings, loadRollups]);
+  }, [loadBuildingsAndRollups]);
 
   useEffect(() => {
     void loadSpaces().catch(() => setLoadFailed(true));
@@ -165,8 +194,8 @@ export default function BuildingsAndSpacesPage() {
       setFloors([]);
       return;
     }
-    void apiGet<{ floors: Floor[] }>(`/buildings/${selectedBuildingId}/floors`)
-      .then((response) => setFloors(response.floors))
+    void getFloors(selectedBuildingId)
+      .then(setFloors)
       .catch(() => setFloors([]));
   }, [selectedBuildingId]);
 
@@ -182,7 +211,8 @@ export default function BuildingsAndSpacesPage() {
   async function toggleBuildingArchive(building: BuildingListItem) {
     try {
       await apiPatch(`/buildings/${building.id}/archive`, { isArchived: !building.isArchived });
-      await Promise.all([loadBuildings(), loadRollups()]);
+      invalidateReferenceData('buildings');
+      await loadBuildingsAndRollups();
     } catch {
       setLoadFailed(true);
     }
@@ -214,7 +244,10 @@ export default function BuildingsAndSpacesPage() {
     try {
       const result = await apiPostForm<SpaceImportResult>('/spaces/import-excel', formData);
       setImportResult(result);
-      await Promise.all([loadBuildings(), loadRollups(), loadSpaces()]);
+      // Imported spaces change the per-building readiness counts, so the
+      // cached buildings list must refetch too.
+      invalidateReferenceData('buildings');
+      await Promise.all([loadBuildingsAndRollups(), loadSpaces()]);
     } catch (err) {
       setImportError(err instanceof ApiError ? err.message : 'تعذر استيراد الملف');
     } finally {
@@ -307,7 +340,7 @@ export default function BuildingsAndSpacesPage() {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => void Promise.all([loadBuildings(), loadRollups(), loadSpaces()])}
+            onClick={() => void Promise.all([loadBuildingsAndRollups(), loadSpaces()])}
           >
             إعادة المحاولة
           </button>
@@ -315,6 +348,10 @@ export default function BuildingsAndSpacesPage() {
       )}
 
       <section aria-label="الهيكل المكاني للحرم الجامعي">
+        <UpdatingIndicator visible={buildingsRefreshing} />
+        {buildingsInitialLoading ? (
+          <CardsSkeleton />
+        ) : (
         <div
           style={{
             display: 'grid',
@@ -404,6 +441,7 @@ export default function BuildingsAndSpacesPage() {
             );
           })}
         </div>
+        )}
         {isAdmin && (
           <label className="checkbox-row" style={{ marginTop: '12px' }}>
             <input
@@ -526,12 +564,17 @@ export default function BuildingsAndSpacesPage() {
             </span>
           </div>
         </div>
-        <p className="tnum" style={{ color: 'var(--color-text-secondary)', fontSize: '14px', margin: '0 0 12px' }}>
-          {spacesTotal} فراغاً مطابقاً
-          {selectedBuilding != null ? ` في ${selectedBuilding.nameAr}` : ' في كل الحرم الجامعي'}
-        </p>
-        <DataTableOrCards
-          rows={spaces}
+        <UpdatingIndicator visible={spacesRefreshing} />
+        {spacesInitialLoading ? (
+          <TableSkeleton />
+        ) : (
+          <>
+            <p className="tnum" style={{ color: 'var(--color-text-secondary)', fontSize: '14px', margin: '0 0 12px' }}>
+              {spacesTotal} فراغاً مطابقاً
+              {selectedBuilding != null ? ` في ${selectedBuilding.nameAr}` : ' في كل الحرم الجامعي'}
+            </p>
+            <DataTableOrCards
+              rows={spaces}
           columns={spaceColumns}
           getRowKey={(space) => space.id ?? space.code}
           cardTitle={(space) => `${space.code} — ${space.nameAr}`}
@@ -552,6 +595,8 @@ export default function BuildingsAndSpacesPage() {
               التالي
             </button>
           </div>
+            )}
+          </>
         )}
       </section>
 

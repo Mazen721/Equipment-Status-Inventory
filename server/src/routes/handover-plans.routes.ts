@@ -80,8 +80,51 @@ handoverPlansRouter.get('/', async (req, res, next) => {
     const filter: Record<string, unknown> = {};
     if (query.buildingId != null) filter.buildingId = query.buildingId;
     if (query.systemId != null) filter.systemId = query.systemId;
-    const plans = await HandoverPlanModel.find(filter).sort({ createdAt: 1 });
-    const items = await Promise.all(plans.map((plan) => toListItem(plan)));
+    const plans = (await HandoverPlanModel.find(filter)
+      .sort({ createdAt: 1 })
+      .lean()) as unknown as HandoverPlanDocument[];
+    // One grouped aggregation for every plan's point counts; the previous
+    // per-plan query fetched all point statuses once per plan (N+1).
+    const grouped = await HandoverPointModel.aggregate<{
+      _id: { buildingId: unknown; systemId: unknown; status: string };
+      count: number;
+    }>([
+      { $match: { isArchived: false } },
+      {
+        $group: {
+          _id: { buildingId: '$buildingId', systemId: '$systemId', status: '$status' },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    const countsByScope = new Map<string, { total: number; passed: number }>();
+    for (const group of grouped) {
+      const key = `${String(group._id.buildingId)}:${String(group._id.systemId)}`;
+      const counts = countsByScope.get(key) ?? { total: 0, passed: 0 };
+      counts.total += group.count;
+      if (group._id.status === 'passed') counts.passed += group.count;
+      countsByScope.set(key, counts);
+    }
+    const items = plans.map((plan) => {
+      const counts = countsByScope.get(
+        `${plan.buildingId.toString()}:${plan.systemId.toString()}`,
+      ) ?? { total: 0, passed: 0 };
+      const completionPct =
+        counts.total === 0 ? 0 : Math.round((counts.passed / counts.total) * 100);
+      const isDelayed = computePlanDelay({
+        approvalStatus: plan.approvalStatus,
+        targetEndDate: plan.targetEndDate,
+        totalPoints: counts.total,
+        passedPoints: counts.passed,
+      });
+      return {
+        ...toHandoverPlanDTO(plan),
+        totalPoints: counts.total,
+        passedPoints: counts.passed,
+        completionPct,
+        isDelayed,
+      };
+    });
     res.json({ plans: items });
   } catch (err) {
     next(err);

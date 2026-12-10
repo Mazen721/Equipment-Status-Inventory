@@ -195,10 +195,11 @@ spacesRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, next
       SpaceModel.find(filter)
         .sort({ code: 1 })
         .skip((query.page - 1) * query.pageSize)
-        .limit(query.pageSize),
+        .limit(query.pageSize)
+        .lean() as unknown as Promise<SpaceDocument[]>,
       SpaceModel.countDocuments(filter),
-      BuildingModel.find().select('code'),
-      FloorModel.find().select('labelAr'),
+      BuildingModel.find().select('code').lean(),
+      FloorModel.find().select('labelAr').lean(),
     ]);
     const buildingCodeById = new Map(buildings.map((b) => [b._id.toString(), b.code]));
     const floorLabelById = new Map(floors.map((f) => [f._id.toString(), f.labelAr]));

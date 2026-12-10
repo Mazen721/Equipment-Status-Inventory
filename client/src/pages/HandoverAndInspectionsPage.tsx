@@ -22,6 +22,7 @@ import {
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
 import DataTableOrCards, { type DataColumn } from '../components/ui/DataTableOrCards.js';
+import { TableSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import ProgressBar from '../components/ui/ProgressBar.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
@@ -33,6 +34,13 @@ import {
   scopeFiltersFromSearchParams,
   type HandoverTabKey,
 } from '../lib/handover-query.js';
+import {
+  getBuildings,
+  getSystems,
+  getUserDirectory,
+  getVendors,
+} from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 import { offlineDb, type AssignedPointCacheRow } from '../offline/db.js';
 import {
   enqueueOfflineOperation,
@@ -123,18 +131,13 @@ export default function HandoverAndInspectionsPage() {
     async function loadRefs() {
       try {
         const [buildings, systems, vendors, directory] = await Promise.all([
-          apiGet<{ buildings: BuildingListItem[] }>('/buildings'),
-          apiGet<{ systems: SystemCategory[] }>('/systems'),
-          apiGet<{ vendors: VendorListItem[] }>('/vendors'),
-          apiGet<{ directory: UserDirectoryItemDTO[] }>('/users/directory'),
+          getBuildings(),
+          getSystems(),
+          getVendors(),
+          getUserDirectory(),
         ]);
         if (!cancelled) {
-          setRefs({
-            buildings: buildings.buildings,
-            systems: systems.systems,
-            vendors: vendors.vendors,
-            directory: directory.directory,
-          });
+          setRefs({ buildings, systems, vendors, directory });
         }
       } catch (err) {
         if (!cancelled) {
@@ -239,6 +242,7 @@ function PlansTab({
     plannedPointCount: '0',
     leadInspectorId: '',
   });
+  const { initialLoading, refreshing, run } = useLoadState();
   const [approveNotes, setApproveNotes] = useState('');
   const [exceptionText, setExceptionText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -254,8 +258,8 @@ function PlansTab({
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void run(load);
+  }, [load, run]);
 
   const submitCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -270,7 +274,7 @@ function PlansTab({
         leadInspectorId: form.leadInspectorId === '' ? null : form.leadInspectorId,
       });
       setCreateOpen(false);
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر إنشاء الخطة');
     } finally {
@@ -288,7 +292,7 @@ function PlansTab({
       setApproveTarget(null);
       setApproveNotes('');
       pushOfflineToast('تم اعتماد الاستلام النهائي وقفل النقاط', 'success');
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر اعتماد الخطة');
     } finally {
@@ -305,7 +309,7 @@ function PlansTab({
       });
       setNotesTarget(null);
       setExceptionText('');
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر حفظ ملاحظات الاستثناء');
     } finally {
@@ -328,8 +332,12 @@ function PlansTab({
         )}
       </div>
       {error != null && <div className="card" style={{ color: 'var(--color-danger-fg)' }}>{error}</div>}
-      {plans.length === 0 && error == null && (
-        <div className="card">لا توجد خطط استلام بعد.</div>
+      <UpdatingIndicator visible={refreshing} />
+      {initialLoading ? (
+        <TableSkeleton />
+      ) : (
+        plans.length === 0 &&
+        error == null && <div className="card">لا توجد خطط استلام بعد.</div>
       )}
       {plans.map((plan) => (
         <article key={plan.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -525,6 +533,7 @@ function PointsTab({
       systemId: initialSystemId,
     }));
   }, [initialBuildingId, initialSystemId]);
+  const { initialLoading, refreshing, run } = useLoadState();
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<HandoverPointListItem | null>(null);
   const [importSummary, setImportSummary] = useState<string | null>(null);
@@ -563,8 +572,8 @@ function PointsTab({
   }, [filters]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void run(load);
+  }, [load, run]);
 
   const submitCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -583,7 +592,7 @@ function PointsTab({
         operationStatus: form.operationStatus === '' ? null : form.operationStatus,
       });
       setCreateOpen(false);
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر إنشاء النقطة');
     } finally {
@@ -616,7 +625,7 @@ function PointsTab({
           : { status: form.status },
       );
       setEditTarget(null);
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر تحديث النقطة');
     } finally {
@@ -627,7 +636,7 @@ function PointsTab({
   const toggleArchive = async (point: HandoverPointListItem) => {
     try {
       await apiPatch(`/handover-points/${point.id}/archive`, { isArchived: !point.isArchived });
-      await load();
+      await run(load);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'تعذر تحديث الأرشفة');
     }
@@ -649,7 +658,7 @@ function PointsTab({
               rowErrors.map((rowError) => `صف ${rowError.rowNumber}: ${rowError.messageAr}`).join('؛ ')
             : ''),
       );
-      await load();
+      await run(load);
     } catch (err) {
       setImportSummary(err instanceof ApiError ? err.message : 'تعذر استيراد الملف');
     }
@@ -843,12 +852,17 @@ function PointsTab({
       </div>
       {importSummary != null && <div className="card">{importSummary}</div>}
       {error != null && <div className="card" style={{ color: 'var(--color-danger-fg)' }}>{error}</div>}
-      <DataTableOrCards
-        rows={points}
-        columns={columns}
-        getRowKey={(point) => point.id ?? point.code}
-        cardTitle={(point) => point.titleAr}
-      />
+      <UpdatingIndicator visible={refreshing} />
+      {initialLoading ? (
+        <TableSkeleton />
+      ) : (
+        <DataTableOrCards
+          rows={points}
+          columns={columns}
+          getRowKey={(point) => point.id ?? point.code}
+          cardTitle={(point) => point.titleAr}
+        />
+      )}
 
       <ModalOrSheet open={createOpen || editTarget != null} onClose={() => { setCreateOpen(false); setEditTarget(null); }} titleAr={editTarget != null ? 'تعديل نقطة الاستلام' : 'نقطة استلام جديدة'}>
         <form
@@ -1072,6 +1086,7 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
   const [queuedPointIds, setQueuedPointIds] = useState<ReadonlySet<string>>(new Set());
   const [queuedObstacleIds, setQueuedObstacleIds] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const { initialLoading, refreshing, run } = useLoadState();
   const [fromCache, setFromCache] = useState(false);
   const hasLivePointsRef = useRef(false);
 
@@ -1084,6 +1099,9 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
   }, []);
 
   const load = useCallback(async () => {
+    // Queue state is independent of the points fetch — read it in parallel
+    // instead of after the network/cache path settles.
+    const queueRefresh = refreshQueueState();
     try {
       const response = await apiGet<{ points: HandoverPointListItem[] }>('/handover-points?mine=true');
       setPoints(response.points);
@@ -1139,18 +1157,18 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
         setError('تعذر تحميل نقاط الفحص — لا توجد نسخة محفوظة على الجهاز');
       }
     }
-    await refreshQueueState();
+    await queueRefresh;
   }, [buildingName, refs.systems, refreshQueueState]);
 
   useEffect(() => {
-    void load();
+    void run(load);
     const handleQueueChanged = () => {
       void refreshQueueState();
-      if (navigator.onLine) void load();
+      if (navigator.onLine) void run(load);
     };
     window.addEventListener(OFFLINE_QUEUE_CHANGED_EVENT, handleQueueChanged);
     return () => window.removeEventListener(OFFLINE_QUEUE_CHANGED_EVENT, handleQueueChanged);
-  }, [load, refreshQueueState]);
+  }, [load, refreshQueueState, run]);
 
   const grouped = useMemo(() => {
     const groups = new Map<string, HandoverPointListItem[]>();
@@ -1178,8 +1196,12 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
         </p>
       </div>
       {error != null && <div className="card" style={{ color: 'var(--color-danger-fg)' }}>{error}</div>}
-      {points.length === 0 && error == null && (
-        <div className="card">لا توجد نقاط معيّنة لك حالياً.</div>
+      <UpdatingIndicator visible={refreshing} />
+      {initialLoading && points.length === 0 ? (
+        <TableSkeleton />
+      ) : (
+        points.length === 0 &&
+        error == null && <div className="card">لا توجد نقاط معيّنة لك حالياً.</div>
       )}
       {grouped.map(([buildingId, buildingPoints]) => (
         <div key={buildingId} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

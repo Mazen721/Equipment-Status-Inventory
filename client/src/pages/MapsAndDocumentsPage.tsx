@@ -16,6 +16,7 @@ import {
 import FloorPlanViewer from '../components/maps/FloorPlanViewer.js';
 import BidiLtr from '../components/ui/BidiLtr.js';
 import FileUploadZone from '../components/ui/FileUploadZone.js';
+import { TableSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import {
@@ -30,6 +31,8 @@ import {
 } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
 import { canMutateRecords } from '../lib/permissions.js';
+import { getBuildings, getFloors } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 // T050 — Maps & Documents hub: plan switcher + revision upload + nudge mode
 // around FloorPlanViewer, and the versioned Engineering Documents Hub with
@@ -112,6 +115,25 @@ export default function MapsAndDocumentsPage() {
   const [showDocUpload, setShowDocUpload] = useState(false);
   const [docVersionTarget, setDocVersionTarget] = useState<EngineeringDocumentView | null>(null);
 
+  // Separate load states per section: plans, documents and the plan-detail
+  // sub-load settle independently, and one settling early must not let the
+  // other's empty state flash before its first fetch resolves.
+  const {
+    initialLoading: plansInitialLoading,
+    refreshing: plansRefreshing,
+    run: runPlansLoad,
+  } = useLoadState();
+  const {
+    initialLoading: documentsInitialLoading,
+    refreshing: documentsRefreshing,
+    run: runDocumentsLoad,
+  } = useLoadState();
+  const {
+    initialLoading: planDetailInitialLoading,
+    refreshing: planDetailRefreshing,
+    run: runPlanDetailLoad,
+  } = useLoadState();
+
   const loadPlans = useCallback(async () => {
     const loaded = await apiGet<FloorPlanView[]>('/floor-plans');
     setPlans(loaded);
@@ -129,19 +151,21 @@ export default function MapsAndDocumentsPage() {
   }, [docSearch, docTypeFilter, docBuildingFilter, docSystemFilter]);
 
   useEffect(() => {
+    // Plans and buildings are independent — fetch in parallel (buildings via
+    // the session reference cache) instead of one after the other.
     void (async () => {
       try {
-        await loadPlans();
-        setBuildings((await apiGet<{ buildings: BuildingListItem[] }>('/buildings')).buildings);
+        const [, loadedBuildings] = await Promise.all([runPlansLoad(loadPlans), getBuildings()]);
+        setBuildings(loadedBuildings);
       } catch (err) {
         setPageError(errorMessage(err));
       }
     })();
-  }, [loadPlans]);
+  }, [loadPlans, runPlansLoad]);
 
   useEffect(() => {
-    void loadDocuments().catch((err: unknown) => setPageError(errorMessage(err)));
-  }, [loadDocuments]);
+    void runDocumentsLoad(loadDocuments).catch((err: unknown) => setPageError(errorMessage(err)));
+  }, [loadDocuments, runDocumentsLoad]);
 
   useEffect(() => {
     if (planBuildingFilter === '') {
@@ -149,8 +173,8 @@ export default function MapsAndDocumentsPage() {
       setPlanFloorFilter('');
       return;
     }
-    void apiGet<{ floors: Floor[] }>(`/buildings/${planBuildingFilter}/floors`)
-      .then((response) => setFilterFloors(response.floors))
+    void getFloors(planBuildingFilter)
+      .then(setFilterFloors)
       .catch(() => setFilterFloors([]));
   }, [planBuildingFilter]);
 
@@ -163,8 +187,10 @@ export default function MapsAndDocumentsPage() {
       setPlanDetail(null);
       return;
     }
-    void loadPlanDetail(selectedPlanId).catch((err: unknown) => setPageError(errorMessage(err)));
-  }, [selectedPlanId, loadPlanDetail]);
+    void runPlanDetailLoad(() => loadPlanDetail(selectedPlanId)).catch((err: unknown) =>
+      setPageError(errorMessage(err)),
+    );
+  }, [selectedPlanId, loadPlanDetail, runPlanDetailLoad]);
 
   const visiblePlans = plans.filter(
     (plan) =>
@@ -199,7 +225,7 @@ export default function MapsAndDocumentsPage() {
     try {
       await apiPost(`/floor-plans/${selectedPlanId}/markers`, input);
       setArmedLabel(null);
-      await loadPlanDetail(selectedPlanId);
+      await runPlanDetailLoad(() => loadPlanDetail(selectedPlanId));
       setNotice('تمت إضافة العلامة المخصصة');
     } catch (err) {
       setPageError(errorMessage(err));
@@ -267,7 +293,9 @@ export default function MapsAndDocumentsPage() {
               value={selectedPlanId ?? ''}
               onChange={(event) => setSelectedPlanId(event.target.value || null)}
             >
-              {visiblePlans.length === 0 && <option value="">لا توجد مخططات مطابقة</option>}
+              {!plansInitialLoading && visiblePlans.length === 0 && (
+                <option value="">لا توجد مخططات مطابقة</option>
+              )}
               {visiblePlans.map((plan) => (
                 <option key={plan.id} value={plan.id}>
                   {plan.titleAr} — نسخة {plan.currentVersion}
@@ -365,6 +393,7 @@ export default function MapsAndDocumentsPage() {
           </div>
         )}
 
+        <UpdatingIndicator visible={plansRefreshing || planDetailRefreshing} />
         {planDetail != null ? (
           <FloorPlanViewer
             plan={planDetail}
@@ -374,6 +403,8 @@ export default function MapsAndDocumentsPage() {
             onNudgeMarkers={handleNudgeMarkers}
             onPlaceCustomMarker={handlePlaceCustomMarker}
           />
+        ) : plansInitialLoading || (selectedPlanId != null && planDetailInitialLoading) ? (
+          <TableSkeleton rows={3} />
         ) : (
           <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
             {plans.length === 0 ? 'لا توجد مخططات مرفوعة بعد.' : 'اختر مخططاً لعرضه.'}
@@ -477,7 +508,10 @@ export default function MapsAndDocumentsPage() {
           </div>
         </div>
 
-        {documents.length === 0 ? (
+        <UpdatingIndicator visible={documentsRefreshing} />
+        {documentsInitialLoading ? (
+          <TableSkeleton />
+        ) : documents.length === 0 ? (
           <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>لا توجد مستندات مطابقة لعوامل التصفية.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -621,7 +655,7 @@ export default function MapsAndDocumentsPage() {
           onClose={() => setShowPlanUpload(false)}
           onUploaded={async (plan) => {
             setShowPlanUpload(false);
-            await loadPlans();
+            await runPlansLoad(loadPlans);
             if (plan.id != null) setSelectedPlanId(plan.id);
             setNotice('تم رفع المخطط الجديد');
           }}
@@ -645,7 +679,7 @@ export default function MapsAndDocumentsPage() {
               formData,
             );
             setPlanVersionTarget(null);
-            await loadPlans();
+            await runPlansLoad(loadPlans);
             setPlanDetail(updated);
             setNotice(`تم رفع النسخة ${updated.currentVersion} من المخطط — العلامات محفوظة كما هي`);
           }}
@@ -659,7 +693,7 @@ export default function MapsAndDocumentsPage() {
           onClose={() => setShowDocUpload(false)}
           onUploaded={async () => {
             setShowDocUpload(false);
-            await loadDocuments();
+            await runDocumentsLoad(loadDocuments);
             setNotice('تم رفع المستند الجديد');
           }}
           onError={setPageError}
@@ -679,7 +713,7 @@ export default function MapsAndDocumentsPage() {
             if (note !== '') formData.append('changeNote', note);
             await apiPostForm(`/documents/${docVersionTarget.id}/versions`, formData);
             setDocVersionTarget(null);
-            await loadDocuments();
+            await runDocumentsLoad(loadDocuments);
             setNotice('تم رفع النسخة المحدثة من المستند — النسخ السابقة محفوظة');
           }}
           onError={setPageError}
@@ -792,7 +826,7 @@ function PlanUploadModal({
       setFloorId('');
       return;
     }
-    void apiGet<{ floors: Floor[] }>(`/buildings/${buildingId}/floors`).then((response) => setFloors(response.floors)).catch(() => setFloors([]));
+    void getFloors(buildingId).then(setFloors).catch(() => setFloors([]));
   }, [buildingId]);
 
   async function handleSubmit(event: FormEvent) {

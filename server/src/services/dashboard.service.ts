@@ -69,17 +69,31 @@ function addPointStatus(counts: PointStatusCounts, status: InspectionStatus, amo
   else counts.pending += amount;
 }
 
+type MatrixBuildingRow = Pick<BuildingDocument, '_id' | 'code' | 'nameAr'>;
+type MatrixSystemRow = Pick<SystemCategoryDocument, '_id' | 'code' | 'nameAr' | 'shortToken'>;
+type DashboardObstacleRow = Pick<
+  ObstacleDocument,
+  '_id' | 'code' | 'descriptionAr' | 'severity' | 'status' | 'responsibleVendorId' | 'targetDeadline'
+>;
+type DashboardVendorRow = Pick<VendorDocument, '_id' | 'code' | 'name' | 'isActive'>;
+type DashboardSpaceRow = Pick<SpaceDocument, 'attributes' | 'peripheralsSummary'>;
+
 interface MatrixData {
-  buildings: BuildingDocument[];
-  systems: SystemCategoryDocument[];
+  buildings: MatrixBuildingRow[];
+  systems: MatrixSystemRow[];
   countsByCell: Map<string, PointStatusCounts>;
   grandTotals: PointStatusCounts;
 }
 
 async function loadMatrixData(): Promise<MatrixData> {
   const [buildings, systems] = await Promise.all([
-    BuildingModel.find({ isArchived: false, isOutdoorZone: false }).sort({ sortOrder: 1 }),
-    SystemCategoryModel.find({ isActive: true, showInProgressMatrix: true }),
+    BuildingModel.find({ isArchived: false, isOutdoorZone: false })
+      .sort({ sortOrder: 1 })
+      .select('code nameAr')
+      .lean(),
+    SystemCategoryModel.find({ isActive: true, showInProgressMatrix: true })
+      .select('code nameAr shortToken')
+      .lean(),
   ]);
   // The KPI point totals headline the matrix, so the aggregation is scoped
   // to exactly the matrix population (matrix buildings × matrix systems,
@@ -212,8 +226,8 @@ function applyMatrix(overview: DashboardOverview, matrix: MatrixData): void {
 
 function applyObstacles(
   overview: DashboardOverview,
-  obstacles: ObstacleDocument[],
-  vendors: VendorDocument[],
+  obstacles: DashboardObstacleRow[],
+  vendors: DashboardVendorRow[],
 ): void {
   const rowsByVendorId = new Map<string, VendorObstacleRow>(
     vendors.map((vendor) => [
@@ -252,7 +266,7 @@ function applyObstacles(
   overview.obstaclesByVendor = [...rowsByVendorId.values()];
 }
 
-function applyRooms(overview: DashboardOverview, spaces: SpaceDocument[]): void {
+function applyRooms(overview: DashboardOverview, spaces: DashboardSpaceRow[]): void {
   const gaps = ROOM_ATTRIBUTES.map((attribute) => ({
     attributeKey: attribute.key,
     missingCount: 0,
@@ -309,7 +323,7 @@ async function licenseAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert
 }
 
 function obstacleAlerts(
-  obstacles: ObstacleDocument[],
+  obstacles: DashboardObstacleRow[],
   windowEnd: Date,
   now: Date,
 ): DashboardAlert[] {
@@ -412,16 +426,17 @@ async function planAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert[]>
 
 async function applyAlerts(
   overview: DashboardOverview,
-  obstacles: ObstacleDocument[],
+  obstacles: DashboardObstacleRow[],
   now: Date,
 ): Promise<void> {
   const windowEnd = new Date(now.getTime() + ALERT_WINDOW_DAYS * DAY_MS);
-  const [licenses, plans] = await Promise.all([
+  const [licenses, plans, equipmentCount] = await Promise.all([
     licenseAlerts(windowEnd, now),
     planAlerts(windowEnd, now),
+    EquipmentItemModel.countDocuments({ isArchived: false }),
   ]);
   overview.kpis.licensesExpiringWithin30DaysCount = licenses.length;
-  overview.kpis.equipmentCount = await EquipmentItemModel.countDocuments({ isArchived: false });
+  overview.kpis.equipmentCount = equipmentCount;
   const all = [...licenses, ...obstacleAlerts(obstacles, windowEnd, now), ...plans];
   all.sort((a, b) => a.daysRemaining - b.daysRemaining);
   overview.alerts = all.slice(0, ALERT_LIMIT);
@@ -470,16 +485,25 @@ async function applyReadinessScores(overview: DashboardOverview): Promise<void> 
 
 export async function buildDashboardOverview(): Promise<DashboardOverview> {
   const overview = emptyOverview();
+  // Lean+select rows only: hydrating every space/obstacle document was the
+  // dashboard's dominant cost (~110ms locally before this change). Alerts
+  // and readiness scores are independent of the matrix batch, so they run
+  // concurrently instead of as two extra sequential DB round trips — each
+  // sequential trip is a full Egypt→Railway→Atlas latency on the live site.
   const [matrix, obstacles, vendors, spaces] = await Promise.all([
     loadMatrixData(),
-    ObstacleModel.find(),
-    VendorModel.find(),
-    SpaceModel.find({ isArchived: false }),
+    ObstacleModel.find()
+      .select('code descriptionAr severity status responsibleVendorId targetDeadline')
+      .lean(),
+    VendorModel.find().select('code name isActive').lean(),
+    SpaceModel.find({ isArchived: false }).select('attributes peripheralsSummary').lean(),
   ]);
   applyMatrix(overview, matrix);
   applyObstacles(overview, obstacles, vendors);
   applyRooms(overview, spaces);
-  await applyAlerts(overview, obstacles, new Date());
-  await applyReadinessScores(overview);
+  await Promise.all([
+    applyAlerts(overview, obstacles, new Date()),
+    applyReadinessScores(overview),
+  ]);
   return overview;
 }

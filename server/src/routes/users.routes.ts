@@ -9,6 +9,7 @@ import {
   toUserDTO,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
+import { referenceDataCache } from '../middleware/cache.js';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
 import { UserModel, type UserDocument } from '../models/user.model.js';
 import { runAudited } from '../services/audit.service.js';
@@ -39,6 +40,7 @@ usersRouter.get(
   '/directory',
   requireAuth,
   requirePasswordChanged,
+  referenceDataCache,
   async (_req, res, next) => {
     try {
       // Minimal assignment directory (FR-002): id, name, and role only — no
@@ -71,7 +73,10 @@ usersRouter.get(
       const filter: Record<string, unknown> = {};
       if (query.role) filter.role = query.role;
       if (query.isActive !== undefined) filter.isActive = query.isActive;
-      const users = await UserModel.find(filter).sort({ createdAt: 1 });
+      const users = await UserModel.find(filter)
+        .sort({ createdAt: 1 })
+        .select('-passwordHash')
+        .lean();
       res.json({ users: users.map(toUserDTO) });
     } catch (err) {
       next(err);

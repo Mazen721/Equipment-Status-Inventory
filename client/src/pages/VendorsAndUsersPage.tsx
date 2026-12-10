@@ -10,10 +10,13 @@ import {
 import VendorDetailDrawer from '../components/governance/VendorDetailDrawer.js';
 import BidiLtr from '../components/ui/BidiLtr.js';
 import DataTableOrCards, { type DataColumn } from '../components/ui/DataTableOrCards.js';
+import { TableSkeleton, UpdatingIndicator } from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import { ApiError, apiGet, apiPatch, apiPost } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
 import { canManageGovernance } from '../lib/permissions.js';
+import { getVendors, invalidateReferenceData } from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 import { userInitials } from '../lib/user-initials.js';
 
 const inputStyle = {
@@ -135,6 +138,7 @@ export default function VendorsAndUsersPage() {
   const [userForm, setUserForm] = useState<UserFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { initialLoading, refreshing, run } = useLoadState();
 
   // R2-006: mirror the server's self/last-active-admin guards so the UI never
   // offers an action that the API must reject.
@@ -148,19 +152,26 @@ export default function VendorsAndUsersPage() {
   const editingLastActiveAdmin =
     editingUser?.role === 'admin' && editingUser.isActive && activeAdminCount <= 1;
 
-  const reload = useCallback(async () => {
-    try {
-      const vendorsResponse = await apiGet<{ vendors: VendorListItem[] }>('/vendors');
-      setVendors(vendorsResponse.vendors);
-      if (isAdmin) {
-        const usersResponse = await apiGet<{ users: UserDTO[] }>('/users');
-        setUsers(usersResponse.users);
-      }
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-    }
-  }, [isAdmin]);
+  const reload = useCallback(
+    () =>
+      run(async () => {
+        try {
+          // Vendors come from the shared reference cache; the admin /users
+          // list is NOT the directory cache, so it stays a direct fetch —
+          // both run in parallel.
+          const [vendorsList, usersResponse] = await Promise.all([
+            getVendors(),
+            isAdmin ? apiGet<{ users: UserDTO[] }>('/users') : Promise.resolve(null),
+          ]);
+          setVendors(vendorsList);
+          if (usersResponse != null) setUsers(usersResponse.users);
+          setLoadFailed(false);
+        } catch {
+          setLoadFailed(true);
+        }
+      }),
+    [isAdmin, run],
+  );
 
   useEffect(() => {
     void reload();
@@ -198,6 +209,7 @@ export default function VendorsAndUsersPage() {
       } else {
         await apiPatch(`/vendors/${vendorForm.id}`, payload);
       }
+      invalidateReferenceData('vendors');
       setVendorForm(null);
       await reload();
     } catch (err) {
@@ -243,6 +255,7 @@ export default function VendorsAndUsersPage() {
           isActive: userForm.isActive,
         });
       }
+      invalidateReferenceData('directory');
       setUserForm(null);
       await reload();
     } catch (err) {
@@ -408,6 +421,7 @@ export default function VendorsAndUsersPage() {
           </button>
         </div>
       )}
+      <UpdatingIndicator visible={refreshing} />
 
       <section aria-label="دليل المقاولين والموردين">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
@@ -430,14 +444,18 @@ export default function VendorsAndUsersPage() {
         <p style={{ color: 'var(--color-text-secondary)', fontSize: '14px', margin: '0 0 12px' }}>
           المقاولون والموردون سجلات دليل فقط — لا تُنشأ لهم حسابات دخول إلى المنصة.
         </p>
-        <DataTableOrCards
-          rows={vendors}
-          columns={vendorColumns}
-          getRowKey={(vendor) => vendor.id ?? vendor.code}
-          cardTitle={(vendor) => vendor.name}
-          cardBadge={(vendor) => <ActiveDot isActive={vendor.isActive} />}
-          emptyMessageAr="لا توجد شركات مسجلة في الدليل بعد"
-        />
+        {initialLoading ? (
+          <TableSkeleton />
+        ) : (
+          <DataTableOrCards
+            rows={vendors}
+            columns={vendorColumns}
+            getRowKey={(vendor) => vendor.id ?? vendor.code}
+            cardTitle={(vendor) => vendor.name}
+            cardBadge={(vendor) => <ActiveDot isActive={vendor.isActive} />}
+            emptyMessageAr="لا توجد شركات مسجلة في الدليل بعد"
+          />
+        )}
       </section>
 
       {isAdmin && (
@@ -457,14 +475,18 @@ export default function VendorsAndUsersPage() {
               إضافة مستخدم
             </button>
           </div>
-          <DataTableOrCards
-            rows={users}
-            columns={userColumns}
-            getRowKey={(staff) => staff.id}
-            cardTitle={(staff) => staff.fullNameAr}
-            cardBadge={(staff) => <ActiveDot isActive={staff.isActive} />}
-            emptyMessageAr="لا توجد حسابات مسجلة بعد"
-          />
+          {initialLoading ? (
+            <TableSkeleton />
+          ) : (
+            <DataTableOrCards
+              rows={users}
+              columns={userColumns}
+              getRowKey={(staff) => staff.id}
+              cardTitle={(staff) => staff.fullNameAr}
+              cardBadge={(staff) => <ActiveDot isActive={staff.isActive} />}
+              emptyMessageAr="لا توجد حسابات مسجلة بعد"
+            />
+          )}
         </section>
       )}
 

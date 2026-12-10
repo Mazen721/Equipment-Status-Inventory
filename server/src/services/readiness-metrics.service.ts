@@ -116,8 +116,14 @@ export async function computeLiveMetrics(): Promise<ReadinessLiveMetrics> {
 
   const [buildingCount, spaces, equipment, systems] = await Promise.all([
     BuildingModel.countDocuments({ isArchived: false, isOutdoorZone: { $ne: true } }),
-    SpaceModel.find({ isArchived: false }),
-    EquipmentItemModel.find({ isArchived: false }),
+    // Lean+select: full hydration of 241 spaces + all equipment on every
+    // readiness read was ~90ms locally (2026-12-10 perf audit).
+    SpaceModel.find({ isArchived: false })
+      .select('buildingId attributes peripheralsSummary')
+      .lean(),
+    EquipmentItemModel.find({ isArchived: false })
+      .select('systemId seedKey description quantity warrantyOrLicenseExpiry')
+      .lean(),
     SystemCategoryModel.find().select('code').lean(),
   ]);
   metrics.campus_buildings_count = buildingCount;

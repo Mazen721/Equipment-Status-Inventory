@@ -39,7 +39,12 @@ import { actorOf } from './systems.routes.js';
 
 export const readinessRouter = Router();
 
-function toAssessmentDTO(assessment: ReadinessAssessmentDocument): ReadinessAssessment {
+function toAssessmentDTO(
+  assessment: Pick<
+    ReadinessAssessmentDocument,
+    '_id' | 'universityInfo' | 'generalNotes' | 'signOff' | 'seededFromSource' | 'userModifiedAt'
+  >,
+): ReadinessAssessment {
   return {
     id: assessment._id.toString(),
     universityInfo: assessment.universityInfo,
@@ -131,8 +136,12 @@ function evidenceOf(
 
 async function buildOverview(includeArchived: boolean): Promise<ReadinessOverviewResponse> {
   const [assessment, items, liveMetrics] = await Promise.all([
-    ReadinessAssessmentModel.findOne(),
-    ReadinessItemModel.find(includeArchived ? {} : { isArchived: false }).sort({ sortOrder: 1 }),
+    ReadinessAssessmentModel.findOne().lean(),
+    // Lean rows: DTO mapping below only reads fields; hydration of 153
+    // items cost ~15ms locally for nothing.
+    ReadinessItemModel.find(includeArchived ? {} : { isArchived: false })
+      .sort({ sortOrder: 1 })
+      .lean() as unknown as Promise<ReadinessItemDocument[]>,
     computeLiveMetrics(),
   ]);
   const evidenceById = await loadEvidenceDocuments(items);

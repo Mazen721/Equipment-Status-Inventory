@@ -23,6 +23,11 @@ import {
 } from 'shared';
 import BidiLtr from '../components/ui/BidiLtr.js';
 import DataTableOrCards, { type DataColumn } from '../components/ui/DataTableOrCards.js';
+import {
+  CardsSkeleton,
+  TableSkeleton,
+  UpdatingIndicator,
+} from '../components/ui/LoadingSkeleton.js';
 import ModalOrSheet from '../components/ui/ModalOrSheet.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import {
@@ -36,6 +41,13 @@ import {
 } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
 import { canManageGovernance, canMutateRecords } from '../lib/permissions.js';
+import {
+  getBuildings,
+  getSystems,
+  getVendors,
+  invalidateReferenceData,
+} from '../lib/reference-data.js';
+import { useLoadState } from '../lib/use-load-state.js';
 
 const inputStyle = {
   width: '100%',
@@ -321,18 +333,22 @@ export default function SystemsAndEquipmentPage({
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
+  const { initialLoading, refreshing, run } = useLoadState();
+
   const loadReferenceData = useCallback(async () => {
-    const [systemsResponse, dcResponse, buildingsResponse, vendorsResponse] = await Promise.all([
-      apiGet<{ systems: SystemCategory[] }>('/systems'),
+    // Systems/buildings/vendors come from the session reference cache;
+    // DC readiness is page data and stays a direct fetch. All parallel.
+    const [loadedSystems, dcResponse, loadedBuildings, loadedVendors] = await Promise.all([
+      getSystems(),
       apiGet<{ items: DcReadinessItem[]; issuesCount: number }>('/dc-readiness'),
-      apiGet<{ buildings: BuildingListItem[] }>('/buildings'),
-      apiGet<{ vendors: VendorListItem[] }>('/vendors'),
+      getBuildings(),
+      getVendors(),
     ]);
-    setSystems(systemsResponse.systems);
+    setSystems(loadedSystems);
     setDcItems(dcResponse.items);
     setDcIssuesCount(dcResponse.issuesCount);
-    setBuildings(buildingsResponse.buildings);
-    setVendors(vendorsResponse.vendors);
+    setBuildings(loadedBuildings);
+    setVendors(loadedVendors);
   }, []);
 
   const loadEquipment = useCallback(async () => {
@@ -370,13 +386,19 @@ export default function SystemsAndEquipmentPage({
   }, [summaryMode]);
 
   const reloadAll = useCallback(async () => {
-    try {
-      await Promise.all([loadReferenceData(), loadEquipment(), loadSummary()]);
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
-    }
-  }, [loadReferenceData, loadEquipment, loadSummary]);
+    // Wrapped so the first settle ends the skeleton (success or failure)
+    // and later reloads (filters, post-mutation) only show the updating
+    // indicator over the data already on screen — arrays are never
+    // cleared before the refetch resolves.
+    await run(async () => {
+      try {
+        await Promise.all([loadReferenceData(), loadEquipment(), loadSummary()]);
+        setLoadFailed(false);
+      } catch {
+        setLoadFailed(true);
+      }
+    });
+  }, [loadReferenceData, loadEquipment, loadSummary, run]);
 
   useEffect(() => {
     void reloadAll();
@@ -421,6 +443,9 @@ export default function SystemsAndEquipmentPage({
         const { code: _code, ...patch } = systemForm;
         await apiPatch(`/systems/${editingSystemId}`, patch);
       }
+      // The systems list changed — drop the cached copy so the reload
+      // (and every other page) refetches it fresh.
+      invalidateReferenceData('systems');
       setSystemModalOpen(false);
       await reloadAll();
     } catch (err) {
@@ -789,6 +814,8 @@ export default function SystemsAndEquipmentPage({
         </div>
       )}
 
+      <UpdatingIndicator visible={refreshing} />
+
       {summary != null && (summary.expiredLicensesOverlay > 0 || summary.expiringLicenses.length > 0) && (
         <section aria-label="تنبيهات التراخيص والضمانات" className="card">
           <h2 className="type-h2" style={{ color: 'var(--color-text-primary)', margin: '0 0 8px' }}>
@@ -834,21 +861,25 @@ export default function SystemsAndEquipmentPage({
               </p>
             </section>
           )}
-          {SYSTEM_DOMAIN_GROUPS.map((group) => (
-            <section key={group} aria-label={SYSTEM_DOMAIN_GROUP_LABELS_AR[group]}>
-              <h2 className="type-h2" style={{ color: 'var(--color-text-primary)', margin: '4px 0 10px' }}>
-                {SYSTEM_DOMAIN_GROUP_LABELS_AR[group]}
-              </h2>
-              <DataTableOrCards
-                rows={systems.filter((system) => system.domainGroup === group)}
-                columns={systemColumns}
-                getRowKey={(system) => system.id ?? system.code}
-                cardTitle={(system) => system.nameAr}
-                cardBadge={(system) => <BidiLtr>{system.shortToken}</BidiLtr>}
-                emptyMessageAr="لا توجد أنظمة في هذا النطاق بعد"
-              />
-            </section>
-          ))}
+          {initialLoading ? (
+            <TableSkeleton />
+          ) : (
+            SYSTEM_DOMAIN_GROUPS.map((group) => (
+              <section key={group} aria-label={SYSTEM_DOMAIN_GROUP_LABELS_AR[group]}>
+                <h2 className="type-h2" style={{ color: 'var(--color-text-primary)', margin: '4px 0 10px' }}>
+                  {SYSTEM_DOMAIN_GROUP_LABELS_AR[group]}
+                </h2>
+                <DataTableOrCards
+                  rows={systems.filter((system) => system.domainGroup === group)}
+                  columns={systemColumns}
+                  getRowKey={(system) => system.id ?? system.code}
+                  cardTitle={(system) => system.nameAr}
+                  cardBadge={(system) => <BidiLtr>{system.shortToken}</BidiLtr>}
+                  emptyMessageAr="لا توجد أنظمة في هذا النطاق بعد"
+                />
+              </section>
+            ))
+          )}
         </>
       )}
 
@@ -858,19 +889,25 @@ export default function SystemsAndEquipmentPage({
             <h1 className="type-h1" style={{ color: 'var(--color-text-primary)', margin: 0 }}>
               القسم أ — جاهزية مركز البيانات الكهروميكانيكية
             </h1>
-            <span style={{ color: 'var(--color-text-secondary)', fontSize: '14px' }}>
-              أنظمة ذات مشكلات: <strong className="tnum">{dcIssuesCount}</strong> من{' '}
-              <strong className="tnum">{dcItems.length}</strong>
-            </span>
+            {!initialLoading && (
+              <span style={{ color: 'var(--color-text-secondary)', fontSize: '14px' }}>
+                أنظمة ذات مشكلات: <strong className="tnum">{dcIssuesCount}</strong> من{' '}
+                <strong className="tnum">{dcItems.length}</strong>
+              </span>
+            )}
           </div>
-          <DataTableOrCards
-            rows={dcItems}
-            columns={dcColumns}
-            getRowKey={(item) => item.systemKey}
-            cardTitle={(item) => item.nameAr}
-            cardBadge={(item) => <StatusBadge spec={EQUIPMENT_STATUS_BADGES[item.status]} />}
-            emptyMessageAr="لا توجد بنود جاهزية مسجلة بعد"
-          />
+          {initialLoading ? (
+            <TableSkeleton />
+          ) : (
+            <DataTableOrCards
+              rows={dcItems}
+              columns={dcColumns}
+              getRowKey={(item) => item.systemKey}
+              cardTitle={(item) => item.nameAr}
+              cardBadge={(item) => <StatusBadge spec={EQUIPMENT_STATUS_BADGES[item.status]} />}
+              emptyMessageAr="لا توجد بنود جاهزية مسجلة بعد"
+            />
+          )}
         </>
       )}
 
@@ -892,8 +929,12 @@ export default function SystemsAndEquipmentPage({
             </span>
           </div>
 
-          {summary != null && (
-            <SummaryMatrixCard summary={summary} mode={summaryMode} onModeChange={setSummaryMode} />
+          {initialLoading ? (
+            <CardsSkeleton />
+          ) : (
+            summary != null && (
+              <SummaryMatrixCard summary={summary} mode={summaryMode} onModeChange={setSummaryMode} />
+            )
           )}
 
           <section aria-label="عوامل تصفية الجرد" className="card">
@@ -1038,19 +1079,23 @@ export default function SystemsAndEquipmentPage({
             </section>
           )}
 
-          <DataTableOrCards
-            rows={equipment}
-            columns={equipmentColumns}
-            getRowKey={(item) => item.id ?? item.seedKey}
-            cardTitle={(item) => item.description}
-            cardBadge={(item) => (
-              <span style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
-                <StatusBadge spec={EQUIPMENT_STATUS_BADGES[item.status]} />
-                {item.isLicenseExpired === true && <StatusBadge spec={LICENSE_EXPIRED_BADGE} />}
-              </span>
-            )}
-            emptyMessageAr="لا توجد بنود أجهزة مطابقة لعوامل التصفية"
-          />
+          {initialLoading ? (
+            <TableSkeleton />
+          ) : (
+            <DataTableOrCards
+              rows={equipment}
+              columns={equipmentColumns}
+              getRowKey={(item) => item.id ?? item.seedKey}
+              cardTitle={(item) => item.description}
+              cardBadge={(item) => (
+                <span style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <StatusBadge spec={EQUIPMENT_STATUS_BADGES[item.status]} />
+                  {item.isLicenseExpired === true && <StatusBadge spec={LICENSE_EXPIRED_BADGE} />}
+                </span>
+              )}
+              emptyMessageAr="لا توجد بنود أجهزة مطابقة لعوامل التصفية"
+            />
+          )}
         </>
       )}
 
