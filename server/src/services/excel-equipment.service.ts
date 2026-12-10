@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { ClientSession } from 'mongoose';
+import type { ClientSession, HydratedDocument } from 'mongoose';
 import {
   EQUIPMENT_STATUSES,
   EQUIPMENT_STATUS_BADGES,
@@ -13,9 +13,17 @@ import {
 } from 'shared';
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel } from '../models/building.model.js';
-import { loadEquipmentSummary } from './equipment-summary.service.js';
-import { DcReadinessItemModel } from '../models/dc-readiness-item.model.js';
-import { EquipmentItemModel } from '../models/equipment-item.model.js';
+import { computeEquipmentSummary } from './equipment-summary.service.js';
+import { getReferenceNameMaps } from './reference-cache.js';
+import { ReadinessAssessmentModel } from '../models/readiness-assessment.model.js';
+import {
+  DcReadinessItemModel,
+  type DcReadinessItemDocument,
+} from '../models/dc-readiness-item.model.js';
+import {
+  EquipmentItemModel,
+  type EquipmentItemDocument,
+} from '../models/equipment-item.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
 import { VendorModel, type VendorDocument } from '../models/vendor.model.js';
 import {
@@ -61,6 +69,7 @@ function resolveVendorByCode(
 async function upsertImportedDcItem(
   parsed: ParsedDcReadinessItem,
   vendorsByCode: Map<string, VendorDocument>,
+  existingBySystemKey: Map<string, HydratedDocument<DcReadinessItemDocument>>,
   result: EquipmentImportResult,
   session?: ClientSession,
 ): Promise<void> {
@@ -69,13 +78,9 @@ async function upsertImportedDcItem(
     vendorsByCode,
     result.warnings,
   );
-  const existing = await DcReadinessItemModel.findOne(
-    { systemKey: parsed.systemKey },
-    null,
-    session ? { session } : undefined,
-  );
+  const existing = existingBySystemKey.get(parsed.systemKey);
   if (existing == null) {
-    await DcReadinessItemModel.create(
+    const [created] = await DcReadinessItemModel.create(
       [
         {
           systemKey: parsed.systemKey,
@@ -95,6 +100,7 @@ async function upsertImportedDcItem(
       ],
       session ? { session } : undefined,
     );
+    if (created != null) existingBySystemKey.set(parsed.systemKey, created);
     result.dcUpdatedCount += 1;
     return;
   }
@@ -127,6 +133,7 @@ async function upsertImportedEquipmentItem(
     buildingIdByCode: Map<string, string>;
     systemIdByCode: Map<string, string>;
     vendorsByCode: Map<string, VendorDocument>;
+    existingBySeedKey: Map<string, HydratedDocument<EquipmentItemDocument>>;
   },
   result: EquipmentImportResult,
   session?: ClientSession,
@@ -145,11 +152,7 @@ async function upsertImportedEquipmentItem(
     context.vendorsByCode,
     result.warnings,
   );
-  const existing = await EquipmentItemModel.findOne(
-    { seedKey: parsed.seedKey },
-    null,
-    session ? { session } : undefined,
-  );
+  const existing = context.existingBySeedKey.get(parsed.seedKey);
   if (existing != null) {
     if (existing.userModifiedAt != null) {
       result.skippedUserModifiedCount += 1;
@@ -175,7 +178,7 @@ async function upsertImportedEquipmentItem(
     result.updatedCount += 1;
     return;
   }
-  await EquipmentItemModel.create(
+  const [createdItem] = await EquipmentItemModel.create(
     [
       {
         seedKey: parsed.seedKey,
@@ -199,6 +202,7 @@ async function upsertImportedEquipmentItem(
     ],
     session ? { session } : undefined,
   );
+  if (createdItem != null) context.existingBySeedKey.set(parsed.seedKey, createdItem);
   result.createdCount += 1;
 }
 
@@ -227,16 +231,27 @@ export async function importEquipmentWorkbook(
     rowErrors: [],
   };
 
-  const [vendors, buildings, systems] = await Promise.all([
+  // Prefetch existing rows once: per-row findOne was an N+1 of Atlas round
+  // trips (second-pass audit). Both collections are small and bounded.
+  const [vendors, buildings, systems, existingDcItems, existingEquipment] = await Promise.all([
     VendorModel.find({}, null, session ? { session } : undefined),
     BuildingModel.find({}, null, session ? { session } : undefined),
     SystemCategoryModel.find({}, null, session ? { session } : undefined),
+    DcReadinessItemModel.find({}, null, session ? { session } : undefined),
+    EquipmentItemModel.find({}, null, session ? { session } : undefined),
   ]);
+  const existingDcBySystemKey = new Map(existingDcItems.map((item) => [item.systemKey, item]));
+  const existingBySeedKey = new Map(
+    existingEquipment
+      .filter((item) => item.seedKey != null)
+      .map((item) => [item.seedKey as string, item]),
+  );
   const vendorsByCode = new Map(vendors.map((vendor) => [vendor.code, vendor]));
   const context = {
     buildingIdByCode: new Map(buildings.map((building) => [building.code, building._id.toString()])),
     systemIdByCode: new Map(systems.map((system) => [system.code, system._id.toString()])),
     vendorsByCode,
+    existingBySeedKey,
   };
 
   for (let rowNumber = SECTION_A_FIRST_ROW; rowNumber <= SECTION_A_LAST_ROW; rowNumber += 1) {
@@ -250,7 +265,7 @@ export async function importEquipmentWorkbook(
       });
       continue;
     }
-    await upsertImportedDcItem(parsed, vendorsByCode, result, session);
+    await upsertImportedDcItem(parsed, vendorsByCode, existingDcBySystemKey, result, session);
   }
 
   const sequenceByBuilding: Record<string, number> = {};
@@ -463,15 +478,17 @@ export async function loadMohesrEquipmentExportData(
     itemFilter.responsibleVendorId = vendorId;
     dcFilter.responsibleVendorId = vendorId;
   }
-  const [items, dcItems, buildings, vendors, summary] = await Promise.all([
-    EquipmentItemModel.find(itemFilter).sort({ itemCode: 1 }),
-    DcReadinessItemModel.find(dcFilter),
-    BuildingModel.find(),
-    VendorModel.find(),
-    loadEquipmentSummary('items', vendorId),
+  // Lean rows + cached label maps; the summary is computed from these same
+  // rows instead of loadEquipmentSummary refetching items/DC items a second
+  // time (second-pass perf audit: was 8 queries, now 3 + cache).
+  const [items, dcItems, names, assessment] = await Promise.all([
+    EquipmentItemModel.find(itemFilter).sort({ itemCode: 1 }).lean(),
+    DcReadinessItemModel.find(dcFilter).lean(),
+    getReferenceNameMaps(),
+    ReadinessAssessmentModel.findOne().select('universityInfo').lean(),
   ]);
-  const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
-  const vendorNameById = new Map(vendors.map((v) => [v._id.toString(), v.name]));
+  const summary = computeEquipmentSummary(items, dcItems, assessment, 'items');
+  const vendorNameById = names.vendorNameById;
   const vendorNameOf = (responsibleVendorId: { toString(): string } | null | undefined): string =>
     responsibleVendorId != null
       ? (vendorNameById.get(responsibleVendorId.toString()) ?? '')
@@ -488,12 +505,16 @@ export async function loadMohesrEquipmentExportData(
       notes: item.notes,
     })),
     equipmentRows: items.map((item) => {
-      const building = buildingById.get(item.buildingId.toString());
+      const buildingCode = names.buildingCodeById.get(item.buildingId.toString());
       return {
         itemCode: item.itemCode,
         category: item.mohesrCategory,
         buildingLabel:
-          building == null ? '' : building.code === 'DC' ? 'Data Center' : building.nameAr,
+          buildingCode == null
+            ? ''
+            : buildingCode === 'DC'
+              ? 'Data Center'
+              : (names.buildingNameById.get(item.buildingId.toString()) ?? ''),
         description: item.description,
         proposedDeliveryDate: item.proposedDeliveryDate,
         quantity: item.quantity,

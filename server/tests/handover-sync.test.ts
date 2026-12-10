@@ -262,7 +262,13 @@ describe('offline sync engine outcomes (T055)', () => {
 
     const blockedPoint = await getPoint(pointId);
     expect(blockedPoint.activeObstacles).toHaveLength(1);
-    expect(blockedPoint.activeObstacles[0].evidenceFileIds).toHaveLength(1);
+    // Point payloads embed obstacle summaries now; evidence lives on the
+    // obstacle document (second-pass audit DTO slimming).
+    const { ObstacleModel } = await import('../src/models/obstacle.model.js');
+    const storedObstacle = await ObstacleModel.findById(
+      blockedPoint.activeObstacles[0].id,
+    ).lean();
+    expect(storedObstacle?.evidenceFileIds).toHaveLength(1);
 
     const { StoredFileModel } = await import('../src/models/stored-file.model.js');
     const stored = await StoredFileModel.findOne({ clientPhotoId });
@@ -351,7 +357,12 @@ describe('offline sync engine outcomes (T055)', () => {
       .send({ decision: 'discard', notes: 'بلاغ مكرر' })
       .expect(200);
     expect(discarded.body.obstacle.status).toBe('closed');
-    expect(discarded.body.obstacle.conflictResolution).toBe('discarded');
+    const { ObstacleModel: ObstacleModelForDiscard } = await import(
+      '../src/models/obstacle.model.js'
+    );
+    expect(
+      (await ObstacleModelForDiscard.findById(discarded.body.obstacle.id))?.conflictResolution,
+    ).toBe('discarded');
     expect((await getPoint(pointId)).status).toBe('passed');
   });
 
@@ -423,7 +434,12 @@ describe('baseRevision two-way conflict gating (BUG-002)', () => {
     const point = await getPoint(pointId);
     expect(point.status).toBe('blocked');
     expect(point.activeObstacles).toHaveLength(1);
-    expect(point.activeObstacles[0].status).toBe('open');
+    const { ObstacleModel: ObstacleModelForStatus } = await import(
+      '../src/models/obstacle.model.js'
+    );
+    expect(
+      (await ObstacleModelForStatus.findById(point.activeObstacles[0].id))?.status,
+    ).toBe('open');
   });
 });
 

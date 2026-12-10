@@ -3,7 +3,6 @@ import { apiGet, apiPatch } from '../../lib/api-client.js';
 
 interface NotificationItem {
   id: string;
-  kind: string;
   titleAr: string;
   bodyAr: string;
   linkPath: string;

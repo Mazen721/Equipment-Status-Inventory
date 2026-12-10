@@ -1,6 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { clearStoredToken } from '../lib/api-client.js';
-import { wipeOfflineDatabase } from '../offline/db.js';
+const wipeOfflineDatabase = async (): Promise<void> => {
+  const { wipeOfflineDatabase: wipe } = await import('../offline/db.js');
+  await wipe();
+};
 
 interface AppErrorBoundaryProps {
   children: ReactNode;

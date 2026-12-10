@@ -42,5 +42,7 @@ const notificationSchema = new Schema<NotificationDocument>(
 
 notificationSchema.index({ recipientUserId: 1, dedupeKey: 1 }, { unique: true });
 notificationSchema.index({ recipientUserId: 1, isRead: 1, createdAt: -1 });
+// Bell list sorts by createdAt without an isRead filter.
+notificationSchema.index({ recipientUserId: 1, createdAt: -1 });
 
 export const NotificationModel = model<NotificationDocument>('Notification', notificationSchema);

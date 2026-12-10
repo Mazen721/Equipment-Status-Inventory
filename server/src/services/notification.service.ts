@@ -38,16 +38,16 @@ export async function notifyAdmins(
   input: Omit<NotifyInput, 'recipientUserId' | 'dedupeKey'> & { dedupeKeyPrefix: string },
 ): Promise<number> {
   const admins = await UserModel.find({ role: 'admin', isActive: true }).select('_id').lean();
-  let created = 0;
-  for (const admin of admins) {
-    const wasCreated = await notify({
-      ...input,
-      recipientUserId: admin._id.toString(),
-      dedupeKey: `${input.dedupeKeyPrefix}:${admin._id.toString()}`,
-    });
-    if (wasCreated) created += 1;
-  }
-  return created;
+  const results = await Promise.all(
+    admins.map((admin) =>
+      notify({
+        ...input,
+        recipientUserId: admin._id.toString(),
+        dedupeKey: `${input.dedupeKeyPrefix}:${admin._id.toString()}`,
+      }),
+    ),
+  );
+  return results.filter(Boolean).length;
 }
 
 export async function countUnreadNotifications(recipientUserId: string): Promise<number> {

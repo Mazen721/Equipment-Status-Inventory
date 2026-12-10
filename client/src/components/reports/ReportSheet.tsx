@@ -45,7 +45,7 @@ function ReportMasthead({ meta }: { meta: ReportMeta }) {
           <span aria-hidden="true" style={{ width: '64px', height: '64px', flexShrink: 0 }} />
         ) : (
           <img
-            src="/mnu-emblem.png"
+            src="/mnu-emblem-128.png"
             alt="شعار جامعة المنصورة الأهلية"
             width={64}
             height={64}

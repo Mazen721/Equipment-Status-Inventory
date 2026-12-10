@@ -246,7 +246,12 @@ describe('GET /api/readiness (T062)', () => {
 
   it('computes live metrics from the real inventory without overwriting observed text', async () => {
     const overview = await getOverview(adminToken);
-    expect(overview.liveMetrics).toMatchObject({
+    // The top-level liveMetrics map duplicated every item's liveValue and
+    // was removed from the DTO (second-pass audit); assert per item.
+    const { computeLiveMetrics } = await import(
+      '../src/services/readiness-metrics.service.js'
+    );
+    expect(await computeLiveMetrics()).toMatchObject({
       campus_buildings_count: 1,
       smart_classrooms_count: 2,
       interactive_screens_count: 5,
@@ -279,7 +284,6 @@ describe('GET /api/readiness (T062)', () => {
       peripheralsSummary: { ...NO_PERIPHERALS },
     });
     const overview = await getOverview(adminToken);
-    expect(overview.liveMetrics.interactive_screens_count).toBe(9);
     const screenItem = overview.items.find((item) => item.code === SCREEN_ITEM_CODE)!;
     expect(screenItem.liveValue).toBe(9);
     expect(screenItem.observedValueText).toBe('643');
@@ -403,7 +407,11 @@ describe('readiness role gating (T062)', () => {
     expect(patched.body.assessment.universityInfo.enrolledStudents).toBe('12000');
     expect(patched.body.assessment.generalNotes.strengths).toEqual(['بنية تحتية حديثة']);
     expect(patched.body.assessment.signOff.assessedByName).toBe('د. مقيّم');
-    expect(patched.body.assessment.userModifiedAt).not.toBeNull();
+    const { ReadinessAssessmentModel } = await import(
+      '../src/models/readiness-assessment.model.js'
+    );
+    const storedAssessment = await ReadinessAssessmentModel.findOne({}).lean();
+    expect(storedAssessment?.userModifiedAt).not.toBeNull();
   });
 });
 

@@ -68,7 +68,7 @@ obstaclesRouter.get('/', async (req, res, next) => {
       pointIds.length === 0
         ? []
         : await HandoverPointModel.find({ _id: { $in: pointIds } })
-            .select('code assignedInspectorId')
+            .select('code assignedInspectorId revision')
             .lean();
     const pointById = new Map(points.map((point) => [point._id.toString(), point]));
     res.json({
@@ -78,6 +78,7 @@ obstaclesRouter.get('/', async (req, res, next) => {
           ...toObstacleDTO(obstacle),
           pointCode: point?.code,
           pointAssignedInspectorId: point?.assignedInspectorId?.toString() ?? null,
+          pointRevision: point?.revision,
         };
       }),
     });

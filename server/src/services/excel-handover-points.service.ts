@@ -114,6 +114,33 @@ export async function importHandoverPointsWorkbook(
     }
   }
 
+  // Prefetch duplicate-check + space lookups for the whole sheet: per-row
+  // findOne was 2 Atlas round trips per row (second-pass perf audit).
+  const sheetCodes = rows
+    .map(({ row }) => cellText(row, columns.get('code')))
+    .filter((code) => code.length > 0);
+  const sheetSpaceCodes = [
+    ...new Set(
+      rows.map(({ row }) => cellText(row, columns.get('spacecode'))).filter((c) => c.length > 0),
+    ),
+  ];
+  const [existingPoints, sheetSpaces] = await Promise.all([
+    sheetCodes.length === 0
+      ? Promise.resolve([])
+      : HandoverPointModel.find({ code: { $in: sheetCodes } }, null, session ? { session } : undefined)
+          .select('code')
+          .lean(),
+    sheetSpaceCodes.length === 0
+      ? Promise.resolve([])
+      : SpaceModel.find({ code: { $in: sheetSpaceCodes } }, null, session ? { session } : undefined)
+          .select('buildingId floorId code')
+          .lean(),
+  ]);
+  const existingPointCodes = new Set(existingPoints.map((point) => point.code));
+  const spaceByBuildingAndCode = new Map(
+    sheetSpaces.map((space) => [`${space.buildingId.toString()}:${space.code}`, space]),
+  );
+
   for (const { row, rowNumber } of rows) {
     const code = cellText(row, columns.get('code'));
     const fail = (messageAr: string): void => {
@@ -147,13 +174,7 @@ export async function importHandoverPointsWorkbook(
     let spaceId: Types.ObjectId | undefined;
     let floorId: Types.ObjectId | undefined;
     if (spaceCode.length > 0) {
-      const space = await SpaceModel.findOne(
-        { buildingId, code: spaceCode },
-        null,
-        session ? { session } : undefined,
-      )
-        .select('floorId')
-        .lean();
+      const space = spaceByBuildingAndCode.get(`${buildingId.toString()}:${spaceCode}`);
       if (space == null) {
         fail('كود الفراغ غير معروف داخل هذا المبنى');
         continue;
@@ -179,14 +200,7 @@ export async function importHandoverPointsWorkbook(
         continue;
       }
     }
-    const existing = await HandoverPointModel.findOne(
-      { code },
-      null,
-      session ? { session } : undefined,
-    )
-      .select('_id')
-      .lean();
-    if (existing != null) {
+    if (existingPointCodes.has(code)) {
       fail('توجد نقطة استلام بهذا الكود بالفعل');
       continue;
     }

@@ -189,37 +189,32 @@ export const syncOperationResultSchema = z.object({
 });
 export type SyncOperationResult = z.infer<typeof syncOperationResultSchema>;
 
+// Slim read DTO (second-pass audit): reporter/conflict/file-id fields the
+// client never reads stay in the database only (~112+ B/row saved).
 export const obstacleSchema = z.object({
   id: objectId.optional(),
   code: z.string().min(1),
-  clientOperationId: z.string().optional(),
   handoverPointId: objectId,
   buildingId: objectId,
-  floorId: objectId.optional(),
-  spaceId: objectId.optional(),
   systemId: objectId,
   categoryAr: z.string().min(1),
   descriptionAr: z.string().min(1),
   severity: z.enum(OBSTACLE_SEVERITIES),
   status: z.enum(OBSTACLE_STATUSES),
   responsibleVendorId: objectId,
-  reportedById: objectId,
   reportedAt: z.coerce.date(),
   targetDeadline: z.coerce.date(),
-  evidenceFileIds: z.array(z.string()),
   resolutionNotes: z.string().optional(),
-  resolutionFileIds: z.array(z.string()),
-  retestedById: objectId.optional(),
-  closedAt: z.coerce.date().optional(),
-  conflictResolvedById: objectId.optional(),
-  conflictResolvedAt: z.coerce.date().optional(),
-  conflictResolution: z.enum(['confirmed', 'discarded']).nullable().optional(),
   // Embedded by the obstacles list endpoint so the obstacles page does not
   // need to download the entire handover-points list just to label rows
   // and gate the retest button (2026-12-10 perf audit: that was a ~320KB
   // payload at production-shaped volume).
   pointCode: z.string().optional(),
   pointAssignedInspectorId: objectId.nullable().optional(),
+  // Point revision for the retest baseRevision — embedded so opening a
+  // retest no longer fetches the full point detail (50 inspections + 50
+  // audit entries) to read one integer.
+  pointRevision: z.number().int().min(1).optional(),
   // Computed at read time (data-model.md §2.8 virtual fields).
   isOverdue: z.boolean().optional(),
   closureDurationDays: z.number().int().min(0).nullable().optional(),
@@ -344,9 +339,17 @@ export type HandoverPlanListItem = HandoverPlan & {
 // Point row for lists and the `mine=true` offline bootstrap; `activeObstacles`
 // carries the open/in_progress/awaiting_retest obstacles so the client can
 // offer offline re-tests without another round-trip.
+// What the points table + inspect tab actually read from an embedded
+// active obstacle (count, code, category, id for the retest button).
+export interface ActiveObstacleSummary {
+  id: string;
+  code: string;
+  categoryAr: string;
+}
+
 export type HandoverPointListItem = HandoverPoint & {
   isLocked: boolean;
-  activeObstacles: Obstacle[];
+  activeObstacles: ActiveObstacleSummary[];
 };
 
 export type HandoverPointDetail = HandoverPointListItem & {

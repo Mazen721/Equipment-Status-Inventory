@@ -39,7 +39,7 @@ import {
   findLockingPlan,
   toHandoverPointDTO,
   toInspectionRecordDTO,
-  toObstacleDTO,
+  toActiveObstacleSummary,
 } from '../services/handover-dto.js';
 import {
   backfillLeanPointStatusFieldsMany,
@@ -74,13 +74,16 @@ async function toListItem(point: HandoverPointDocument): Promise<HandoverPointLi
     ObstacleModel.find({
       handoverPointId: point._id,
       status: { $in: ACTIVE_OBSTACLE_STATUSES },
-    }).sort({ reportedAt: 1 }),
+    })
+      .sort({ reportedAt: 1 })
+      .select('code categoryAr handoverPointId')
+      .lean() as unknown as Promise<ObstacleDocument[]>,
     findLockingPlan(point.buildingId.toString(), point.systemId.toString()),
   ]);
   return {
     ...toHandoverPointDTO(point),
     isLocked: lockingPlan != null,
-    activeObstacles: activeObstacles.map(toObstacleDTO),
+    activeObstacles: activeObstacles.map(toActiveObstacleSummary),
   };
 }
 
@@ -141,6 +144,7 @@ handoverPointsRouter.get('/', async (req, res, next) => {
             status: { $in: ACTIVE_OBSTACLE_STATUSES },
           })
             .sort({ reportedAt: 1 })
+            .select('code categoryAr handoverPointId')
             .lean() as unknown as Promise<ObstacleDocument[]>),
       pairKeys.length === 0
         ? Promise.resolve([])
@@ -167,7 +171,7 @@ handoverPointsRouter.get('/', async (req, res, next) => {
     const items: HandoverPointListItem[] = points.map((point) => ({
       ...toHandoverPointDTO(point),
       isLocked: lockedPairs.has(`${point.buildingId.toString()}:${point.systemId.toString()}`),
-      activeObstacles: (obstaclesByPoint.get(point._id.toString()) ?? []).map(toObstacleDTO),
+      activeObstacles: (obstaclesByPoint.get(point._id.toString()) ?? []).map(toActiveObstacleSummary),
     }));
     res.json({ points: items });
   } catch (err) {

@@ -33,7 +33,7 @@ export default function BrandLockup({ variant, showTitle = true }: BrandLockupPr
         />
       ) : (
         <img
-          src="/mnu-emblem.png"
+          src="/mnu-emblem-128.png"
           alt="شعار جامعة المنصورة الأهلية"
           width={emblemSize}
           height={emblemSize}

@@ -46,8 +46,6 @@ export function toDcReadinessDTO(item: DcReadinessItemDocument): DcReadinessItem
     expectedDate: item.expectedDate,
     rawExpectedDateNote: item.rawExpectedDateNote,
     notes: item.notes,
-    seededFromSource: item.seededFromSource,
-    userModifiedAt: item.userModifiedAt,
   };
 }
 

@@ -171,7 +171,7 @@ function PageLoading() {
 }
 
 function ShellLayout() {
-  const { user, unreadCount, logout, refreshUnreadCount } = useAuth();
+  const { user, unreadCount, logout, decrementUnreadCount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const activeItem = NAV_ITEMS.find((item) => item.key === location.pathname);
@@ -196,7 +196,7 @@ function ShellLayout() {
       userName={user.fullNameAr}
       userInitials={userInitials(user.fullNameAr)}
       unreadCount={unreadCount}
-      onNotificationsChanged={() => void refreshUnreadCount()}
+      onNotificationsChanged={decrementUnreadCount}
       onLogout={handleLogout}
     >
       <Suspense fallback={<PageLoading />}>

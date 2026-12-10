@@ -75,17 +75,14 @@ export const NOTIFICATION_KINDS = [
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
+// Bell read DTO: recipientUserId/kind/dedupeKey stay server-side
+// (dedupeKey still guards scheduler sweeps in the DB, data-model.md §2.11).
 export const notificationSchema = z.object({
   id: objectId.optional(),
-  recipientUserId: objectId,
-  kind: z.enum(NOTIFICATION_KINDS),
   titleAr: z.string().min(1),
   bodyAr: z.string(),
   linkPath: z.string(),
   isRead: z.boolean(),
-  // Unique per (recipientUserId, dedupeKey) so scheduler sweeps never spam
-  // duplicate bells (data-model.md §2.11).
-  dedupeKey: z.string().min(1),
   createdAt: z.coerce.date().optional(),
 });
 export type Notification = z.infer<typeof notificationSchema>;

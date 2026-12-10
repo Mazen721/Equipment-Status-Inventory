@@ -25,6 +25,7 @@ import {
 } from '../models/obstacle.model.js';
 import { VendorModel, type VendorDocument } from '../models/vendor.model.js';
 import { runAudited } from '../services/audit.service.js';
+import { invalidateReferenceNameMaps } from '../services/reference-cache.js';
 
 export const vendorsRouter = Router();
 
@@ -39,8 +40,6 @@ function toVendorDTO(vendor: VendorDocument): Vendor {
     email: vendor.email,
     contractReference: vendor.contractReference,
     isActive: vendor.isActive,
-    seededFromSource: vendor.seededFromSource,
-    userModifiedAt: vendor.userModifiedAt,
   };
 }
 
@@ -210,6 +209,7 @@ vendorsRouter.post(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.status(201).json({ vendor: toVendorDTO(created) });
     } catch (err) {
       next(err);
@@ -267,6 +267,7 @@ vendorsRouter.patch(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.json({ vendor: toVendorDTO(updated) });
     } catch (err) {
       next(err);

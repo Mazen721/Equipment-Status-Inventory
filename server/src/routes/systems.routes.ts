@@ -18,6 +18,7 @@ import {
   type SystemCategoryDocument,
 } from '../models/system-category.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
+import { invalidateReferenceNameMaps } from '../services/reference-cache.js';
 
 export const systemsRouter = Router();
 
@@ -30,8 +31,6 @@ export function toSystemDTO(system: SystemCategoryDocument): SystemCategory {
     domainGroup: system.domainGroup,
     showInProgressMatrix: system.showInProgressMatrix,
     isActive: system.isActive,
-    seededFromSource: system.seededFromSource,
-    userModifiedAt: system.userModifiedAt,
   };
 }
 
@@ -92,6 +91,7 @@ systemsRouter.post(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.status(201).json({ system: toSystemDTO(created) });
     } catch (err) {
       next(err);
@@ -138,6 +138,7 @@ systemsRouter.patch(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.json({ system: toSystemDTO(updated) });
     } catch (err) {
       next(err);

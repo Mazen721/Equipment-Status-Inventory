@@ -21,7 +21,8 @@ import {
 import { AppError } from '../middleware/error-handler.js';
 import { BuildingModel, type BuildingDocument } from '../models/building.model.js';
 import { FloorModel, type FloorDocument } from '../models/floor.model.js';
-import { SpaceModel } from '../models/space.model.js';
+import { SpaceModel, type SpaceDocument } from '../models/space.model.js';
+import { getReferenceNameMaps } from './reference-cache.js';
 import {
   CANONICAL_FLOOR_LABELS,
   floorLevelFromText,
@@ -152,41 +153,60 @@ interface ParsedImportRow {
   peripheralsSummary: ReturnType<typeof extractPeripheralsSummary>;
 }
 
+interface ImportCaches {
+  floorByBuildingLevel: Map<string, HydratedDocument<FloorDocument>>;
+  spaceByBuildingCode: Map<string, HydratedDocument<SpaceDocument> | null>;
+}
+
 async function upsertImportedSpace(
   parsed: ParsedImportRow,
+  caches: ImportCaches,
   session?: ClientSession,
 ): Promise<'upserted' | 'skipped'> {
-  let floor: HydratedDocument<FloorDocument> | null = await FloorModel.findOne(
-    {
-      buildingId: parsed.building._id,
-      level: parsed.floorLevel,
-    },
-    null,
-    session ? { session } : undefined,
-  );
+  // Per-import caches: floor + existing-space findOne per row was an N+1 of
+  // Atlas round trips on a 241-row sheet (second-pass perf audit).
+  const floorKey = `${parsed.building._id.toString()}:${parsed.floorLevel}`;
+  let floor = caches.floorByBuildingLevel.get(floorKey);
   if (floor == null) {
-    [floor] = await FloorModel.create(
-      [
+    floor =
+      (await FloorModel.findOne(
         {
           buildingId: parsed.building._id,
           level: parsed.floorLevel,
-          labelAr: parsed.floorLabelAr,
-          sortOrder: FLOOR_LEVEL_SORT_ORDER[parsed.floorLevel],
-          hasIdf: false,
-          seededFromSource: false,
         },
-      ],
+        null,
+        session ? { session } : undefined,
+      )) ?? undefined;
+    if (floor == null) {
+      [floor] = await FloorModel.create(
+        [
+          {
+            buildingId: parsed.building._id,
+            level: parsed.floorLevel,
+            labelAr: parsed.floorLabelAr,
+            sortOrder: FLOOR_LEVEL_SORT_ORDER[parsed.floorLevel],
+            hasIdf: false,
+            seededFromSource: false,
+          },
+        ],
+        session ? { session } : undefined,
+      );
+    }
+    if (floor != null) caches.floorByBuildingLevel.set(floorKey, floor);
+  }
+  const spaceKey = `${parsed.building._id.toString()}:${parsed.code}`;
+  let existing = caches.spaceByBuildingCode.get(spaceKey);
+  if (existing === undefined) {
+    existing = await SpaceModel.findOne(
+      {
+        buildingId: parsed.building._id,
+        code: parsed.code,
+      },
+      null,
       session ? { session } : undefined,
     );
+    caches.spaceByBuildingCode.set(spaceKey, existing ?? null);
   }
-  const existing = await SpaceModel.findOne(
-    {
-      buildingId: parsed.building._id,
-      code: parsed.code,
-    },
-    null,
-    session ? { session } : undefined,
-  );
   if (existing != null) {
     // User-edit preservation (FR-024): an import never overwrites a record
     // a user has already modified through the API. Import writes stamp
@@ -208,7 +228,7 @@ async function upsertImportedSpace(
     await existing.save(session ? { session } : undefined);
     return 'upserted';
   }
-  await SpaceModel.create(
+  const [createdSpace] = await SpaceModel.create(
     [
       {
         buildingId: parsed.building._id,
@@ -227,6 +247,7 @@ async function upsertImportedSpace(
     ],
     session ? { session } : undefined,
   );
+  if (createdSpace != null) caches.spaceByBuildingCode.set(spaceKey, createdSpace);
   return 'upserted';
 }
 
@@ -272,6 +293,11 @@ export async function importSpacesSurveyWorkbook(
     rowErrors: [],
   };
   const seenCodes = new Set<string>();
+  const importCaches: ImportCaches = {
+    floorByBuildingLevel: new Map(),
+    spaceByBuildingCode: new Map(),
+  };
+  const buildingByCodeCache = new Map<string, HydratedDocument<BuildingDocument> | null>();
   let carriedFloor: { level: FloorLevel; labelAr: string } | null = null;
 
   const rows: ExcelJS.Row[] = [];
@@ -343,13 +369,21 @@ export async function importSpacesSurveyWorkbook(
     }
     carriedFloor = floor;
 
-    const building =
-      explicitBuilding ??
-      (await BuildingModel.findOne(
-        { code: code.charAt(0) },
-        null,
-        session ? { session } : undefined,
-      ));
+    let building = explicitBuilding;
+    if (building == null) {
+      const buildingCode = code.charAt(0);
+      if (!buildingByCodeCache.has(buildingCode)) {
+        buildingByCodeCache.set(
+          buildingCode,
+          await BuildingModel.findOne(
+            { code: buildingCode },
+            null,
+            session ? { session } : undefined,
+          ),
+        );
+      }
+      building = buildingByCodeCache.get(buildingCode) ?? null;
+    }
     if (building == null) {
       result.rowErrors.push({
         rowNumber,
@@ -433,6 +467,7 @@ export async function importSpacesSurveyWorkbook(
           spaceType,
         }),
       },
+      importCaches,
       session,
     );
     if (outcome === 'upserted') result.upsertedCount += 1;
@@ -478,16 +513,16 @@ export async function loadSpaceSurveyExportRows(
 ): Promise<SpaceSurveyExportRow[]> {
   const filter: Record<string, unknown> = { isArchived: false };
   if (buildingId != null) filter.buildingId = buildingId;
-  const [spaces, buildings, floors] = await Promise.all([
-    SpaceModel.find(filter).sort({ code: 1 }),
-    BuildingModel.find(),
-    FloorModel.find(),
+  const [spaces, names] = await Promise.all([
+    SpaceModel.find(filter)
+      .sort({ code: 1 })
+      .select('buildingId floorId code nameAr spaceType studentCapacity areaSqm attributes')
+      .lean(),
+    getReferenceNameMaps(),
   ]);
-  const buildingById = new Map(buildings.map((b) => [b._id.toString(), b]));
-  const floorLabelById = new Map(floors.map((f) => [f._id.toString(), f.labelAr]));
   return spaces.map((space) => ({
-    buildingCode: buildingById.get(space.buildingId.toString())?.code ?? '',
-    floorLabelAr: floorLabelById.get(space.floorId.toString()) ?? '',
+    buildingCode: names.buildingCodeById.get(space.buildingId.toString()) ?? '',
+    floorLabelAr: names.floorLabelById.get(space.floorId.toString()) ?? '',
     code: space.code,
     nameAr: space.nameAr,
     spaceType: space.spaceType,

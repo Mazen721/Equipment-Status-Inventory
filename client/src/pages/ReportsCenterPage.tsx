@@ -108,14 +108,32 @@ function buildQuery(reportType: ReportType, filters: ReportFilters): string {
   return query === '' ? '' : `?${query}`;
 }
 
+function initialReportState(search: string): {
+  type: ReportType;
+  filters: ReportFilters;
+} {
+  const params = new URLSearchParams(search);
+  const typeParam = params.get('reportType');
+  const vendorParam = params.get('vendorId');
+  if (typeParam == null && vendorParam == null) {
+    return { type: 'daily-handover', filters: EMPTY_FILTERS };
+  }
+  return {
+    type: REPORT_TYPES.includes(typeParam as ReportType)
+      ? (typeParam as ReportType)
+      : 'obstacles',
+    filters: { ...EMPTY_FILTERS, vendorId: vendorParam ?? '' },
+  };
+}
+
 export default function ReportsCenterPage() {
   const location = useLocation();
-  const [reportType, setReportType] = useState<ReportType>('daily-handover');
-  const [filters, setFilters] = useState<ReportFilters>(EMPTY_FILTERS);
-  const [applied, setApplied] = useState<{ type: ReportType; filters: ReportFilters }>({
-    type: 'daily-handover',
-    filters: EMPTY_FILTERS,
-  });
+  // Lazy-init from URL params: initializing to daily-handover and then
+  // applying params in an effect fetched the wrong report first.
+  const [initial] = useState(() => initialReportState(location.search));
+  const [reportType, setReportType] = useState<ReportType>(initial.type);
+  const [filters, setFilters] = useState<ReportFilters>(initial.filters);
+  const [applied, setApplied] = useState<{ type: ReportType; filters: ReportFilters }>(initial);
   const [data, setData] = useState<AnyReportData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -127,19 +145,16 @@ export default function ReportsCenterPage() {
   const [vendors, setVendors] = useState<VendorListItem[]>([]);
   const [plans, setPlans] = useState<HandoverPlanListItem[]>([]);
 
-  // One-click contractor reports arrive as URL query params.
+  // One-click contractor reports arrive as URL query params (also when
+  // navigating here while already mounted).
+  const appliedSearchRef = useRef(location.search);
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const typeParam = params.get('reportType');
-    const vendorParam = params.get('vendorId');
-    if (typeParam == null && vendorParam == null) return;
-    const nextType = REPORT_TYPES.includes(typeParam as ReportType)
-      ? (typeParam as ReportType)
-      : 'obstacles';
-    const nextFilters = { ...EMPTY_FILTERS, vendorId: vendorParam ?? '' };
-    setReportType(nextType);
-    setFilters(nextFilters);
-    setApplied({ type: nextType, filters: nextFilters });
+    if (appliedSearchRef.current === location.search) return;
+    appliedSearchRef.current = location.search;
+    const next = initialReportState(location.search);
+    setReportType(next.type);
+    setFilters(next.filters);
+    setApplied(next);
   }, [location.search]);
 
   useEffect(() => {

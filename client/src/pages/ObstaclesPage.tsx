@@ -4,7 +4,6 @@ import {
   OBSTACLE_SEVERITY_BADGES,
   OBSTACLE_STATUS_BADGES,
   type BuildingListItem,
-  type HandoverPointDetail,
   type Obstacle,
   type ObstacleSeverity,
   type ObstacleStatus,
@@ -83,7 +82,6 @@ export default function ObstaclesPage() {
   const [conflictDecision, setConflictDecision] = useState<'confirm' | 'discard'>('confirm');
   const [conflictNotes, setConflictNotes] = useState('');
   const [retestTarget, setRetestTarget] = useState<Obstacle | null>(null);
-  const [retestPoint, setRetestPoint] = useState<HandoverPointDetail | null>(null);
   const [retestResult, setRetestResult] = useState<'passed' | 'blocked' | null>(null);
   const [retestNotes, setRetestNotes] = useState('');
   const [retestPhotos, setRetestPhotos] = useState<File[]>([]);
@@ -175,19 +173,13 @@ export default function ObstaclesPage() {
     }
   };
 
-  const openRetest = async (obstacle: Obstacle) => {
+  // The obstacle DTO embeds pointRevision, so opening a retest no longer
+  // fetches the full point detail (history + audit timeline) for one integer.
+  const openRetest = (obstacle: Obstacle) => {
     setRetestTarget(obstacle);
     setRetestResult(null);
     setRetestNotes('');
     setRetestPhotos([]);
-    try {
-      const response = await apiGet<{ point: HandoverPointDetail }>(
-        `/handover-points/${obstacle.handoverPointId}`,
-      );
-      setRetestPoint(response.point);
-    } catch {
-      setRetestPoint(null);
-    }
   };
 
   const submitRetest = async () => {
@@ -198,10 +190,10 @@ export default function ObstaclesPage() {
     }
     setSaving(true);
     try {
-      if (navigator.onLine && retestPoint != null) {
+      if (navigator.onLine && retestTarget.pointRevision != null) {
         await apiPost(`/obstacles/${retestTarget.id}/retest`, {
           clientOperationId: crypto.randomUUID(),
-          baseRevision: retestPoint.revision,
+          baseRevision: retestTarget.pointRevision,
           result: retestResult,
           resolutionNotes: retestNotes.trim(),
           clientPhotoIds: [],
@@ -212,7 +204,7 @@ export default function ObstaclesPage() {
           operationType: 'obstacle_retest',
           handoverPointId: retestTarget.handoverPointId,
           targetObstacleId: retestTarget.id,
-          baseRevision: retestPoint?.revision ?? 1,
+          baseRevision: retestTarget.pointRevision ?? 1,
           result: retestResult,
           resolutionNotes: retestNotes.trim(),
           photos: retestPhotos.map((file) => ({ clientPhotoId: crypto.randomUUID(), file })),

@@ -25,6 +25,7 @@ import { BuildingModel, type BuildingDocument } from '../models/building.model.j
 import { FloorModel, type FloorDocument } from '../models/floor.model.js';
 import { HandoverPointModel } from '../models/handover-point.model.js';
 import { runAudited, type AuditActor } from '../services/audit.service.js';
+import { invalidateReferenceNameMaps } from '../services/reference-cache.js';
 import {
   emptySpaceRollupTotals,
   loadSpacesRollups,
@@ -49,10 +50,6 @@ function toBuildingDTO(building: BuildingDocument): Building {
     mdfCount: building.mdfCount,
     sortOrder: building.sortOrder,
     isArchived: building.isArchived,
-    archivedAt: building.archivedAt,
-    archivedById: building.archivedById?.toString(),
-    seededFromSource: building.seededFromSource,
-    userModifiedAt: building.userModifiedAt,
   };
 }
 
@@ -64,8 +61,6 @@ function toFloorDTO(floor: FloorDocument): Floor {
     labelAr: floor.labelAr,
     sortOrder: floor.sortOrder,
     hasIdf: floor.hasIdf,
-    seededFromSource: floor.seededFromSource,
-    userModifiedAt: floor.userModifiedAt,
   };
 }
 
@@ -88,12 +83,20 @@ buildingsRouter.get('/', requireAuth, requirePasswordChanged, referenceDataCache
     // Archived buildings stay hidden from everyone except an admin who
     // explicitly asks for them (data-model.md §1.4).
     const includeArchived = query.includeArchived && authReq.user.role === 'admin';
-    const [buildings, floors, rollups, pointCounts] = await Promise.all([
-      BuildingModel.find(includeArchived ? {} : { isArchived: false })
-        .sort({ sortOrder: 1 })
-        .lean() as unknown as Promise<BuildingDocument[]>,
-      FloorModel.find().select('buildingId').lean(),
-      loadSpacesRollups(),
+    const buildings = (await BuildingModel.find(includeArchived ? {} : { isArchived: false })
+      .sort({ sortOrder: 1 })
+      .lean()) as unknown as BuildingDocument[];
+    const [floorCounts, rollups, pointCounts] = await Promise.all([
+      FloorModel.aggregate<{ _id: unknown; count: number }>([
+        { $group: { _id: '$buildingId', count: { $sum: 1 } } },
+      ]),
+      // Rollups cover active buildings only; reuse the rows just fetched
+      // instead of querying buildings a second time inside the rollup.
+      loadSpacesRollups(
+        buildings
+          .filter((building) => !building.isArchived)
+          .map((building) => ({ _id: building._id, code: building.code, nameAr: building.nameAr })),
+      ),
       HandoverPointModel.aggregate<{ _id: unknown; total: number; passed: number }>([
         { $match: { isArchived: false } },
         {
@@ -105,11 +108,9 @@ buildingsRouter.get('/', requireAuth, requirePasswordChanged, referenceDataCache
         },
       ]),
     ]);
-    const floorCountByBuildingId = new Map<string, number>();
-    for (const floor of floors) {
-      const key = floor.buildingId.toString();
-      floorCountByBuildingId.set(key, (floorCountByBuildingId.get(key) ?? 0) + 1);
-    }
+    const floorCountByBuildingId = new Map(
+      floorCounts.map((row) => [String(row._id), row.count]),
+    );
     const rollupByBuildingId = new Map(
       rollups.buildings.map((rollup) => [rollup.buildingId, rollup]),
     );
@@ -203,6 +204,7 @@ buildingsRouter.post(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.status(201).json({ building: toBuildingDTO(created) });
     } catch (err) {
       next(err);
@@ -249,6 +251,7 @@ buildingsRouter.patch(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.json({ building: toBuildingDTO(updated) });
     } catch (err) {
       next(err);
@@ -289,6 +292,7 @@ buildingsRouter.patch(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.json({ building: toBuildingDTO(updated) });
     } catch (err) {
       next(err);
@@ -352,6 +356,7 @@ buildingsRouter.post(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.status(201).json({ floor: toFloorDTO(created) });
     } catch (err) {
       next(err);

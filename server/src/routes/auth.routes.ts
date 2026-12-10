@@ -28,15 +28,20 @@ authRouter.post('/login', loginRateLimiter, async (req, res, next) => {
     if (user == null || !user.isActive || !(await bcrypt.compare(password, user.passwordHash))) {
       throw unauthorizedError('بيانات الدخول غير صحيحة');
     }
-    await recordAuditEntry({
-      actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
-      entityType: 'auth',
-      entityId: user._id.toString(),
-      entityCode: user.username,
-      actionAr: 'تسجيل الدخول',
-      tone: 'standard',
-    });
-    res.json({ token: signAccessToken(user), user: toUserDTO(user) });
+    // Unread count rides the login response (parallel with the audit
+    // write) so the client needs no extra /auth/me round trip after login.
+    const [, unreadNotifications] = await Promise.all([
+      recordAuditEntry({
+        actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
+        entityType: 'auth',
+        entityId: user._id.toString(),
+        entityCode: user.username,
+        actionAr: 'تسجيل الدخول',
+        tone: 'standard',
+      }),
+      countUnreadNotifications(user._id.toString()),
+    ]);
+    res.json({ token: signAccessToken(user), user: toUserDTO(user), unreadNotifications });
   } catch (err) {
     next(err);
   }
@@ -70,20 +75,23 @@ authRouter.post('/demo-login', loginRateLimiter, async (req, res, next) => {
         'حساب الدخول التجريبي لهذا الدور غير متاح — تأكد من تفعيل زرع حسابات الديمو أولاً',
       );
     }
-    await recordAuditEntry({
-      actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
-      entityType: 'auth',
-      entityId: user._id.toString(),
-      entityCode: user.username,
-      actionAr: 'تسجيل الدخول التجريبي',
-      tone: 'standard',
-    });
+    const [, unreadNotifications] = await Promise.all([
+      recordAuditEntry({
+        actor: { id: user._id.toString(), nameAr: user.fullNameAr, role: user.role },
+        entityType: 'auth',
+        entityId: user._id.toString(),
+        entityCode: user.username,
+        actionAr: 'تسجيل الدخول التجريبي',
+        tone: 'standard',
+      }),
+      countUnreadNotifications(user._id.toString()),
+    ]);
     const dto = toUserDTO(user);
     // The session is passwordless by design: it must not be diverted to the
     // forced password-change flow (the token carries the demo claim, and
     // requireAuth applies the same override on every later request).
     dto.mustChangePassword = false;
-    res.json({ token: signAccessToken(user, { demoSession: true }), user: dto });
+    res.json({ token: signAccessToken(user, { demoSession: true }), user: dto, unreadNotifications });
   } catch (err) {
     next(err);
   }

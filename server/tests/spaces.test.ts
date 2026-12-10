@@ -314,14 +314,10 @@ describe('spaces rollups (T044)', () => {
       smartClassroomsCount: 1,
       interactiveScreensTotal: 1,
     });
-    const gapFor = (key: string) => rollups.campus.attributeGaps.find((g) => g.attributeKey === key);
-    expect(gapFor('wifi')).toEqual({ attributeKey: 'wifi', missingCount: 2, inactiveCount: 0 });
-    expect(gapFor('electronicDoors')).toEqual({
-      attributeKey: 'electronicDoors',
-      missingCount: 0,
-      inactiveCount: 4,
-    });
-    expect(rollups.campus.attributeGaps).toHaveLength(ROOM_ATTRIBUTE_KEYS.length);
+    // Per-attribute gap rows were removed from the rollups DTO (no client
+    // reader; ~12.5 KB/response) — wifiMissingCount /
+    // inactiveElectronicDoorsCount above carry the same fixture truth.
+    expect(rollups.campus.attributeGaps).toBeUndefined();
 
     const buildingG = rollups.buildings.find((b) => b.buildingCode === 'G')!;
     expect(buildingG).toMatchObject({

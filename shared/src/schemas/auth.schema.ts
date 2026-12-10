@@ -63,8 +63,6 @@ export const vendorSchema = z.object({
   email: z.string().email(),
   contractReference: z.string().optional(),
   isActive: z.boolean(),
-  seededFromSource: z.boolean().optional(),
-  userModifiedAt: z.coerce.date().nullable().optional(),
 });
 export type Vendor = z.infer<typeof vendorSchema>;
 

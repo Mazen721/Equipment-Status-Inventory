@@ -1,12 +1,30 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
+// The API lives on a different origin (Railway) in production; without a
+// preconnect the first API call pays DNS+TCP+TLS after JS parse. The origin
+// comes from VITE_API_URL at build time — never hardcoded.
+function apiPreconnectPlugin(apiUrl: string | undefined): Plugin {
+  return {
+    name: 'api-preconnect',
+    transformIndexHtml(html) {
+      if (apiUrl == null || !/^https?:\/\//.test(apiUrl)) return html;
+      const origin = new URL(apiUrl).origin;
+      return html.replace(
+        '</head>',
+        `    <link rel="preconnect" href="${origin}" crossorigin />\n  </head>`,
+      );
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    apiPreconnectPlugin(loadEnv(mode, process.cwd(), '').VITE_API_URL),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -21,11 +39,16 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         icons: [
-          { src: '/mnu-emblem.png', sizes: '1254x1254', type: 'image/png', purpose: 'any' },
+          { src: '/mnu-emblem-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/mnu-emblem-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // mjs included so the pdf.js worker is precached for offline plans;
+        // the 512 PWA icon is install-time only, not precached. The emblem
+        // derivatives replaced a 1.5 MB 1254px original shown at 64px.
+        globPatterns: ['**/*.{js,css,html,png,svg,woff2,mjs}'],
+        globIgnores: ['**/mnu-emblem-512.png'],
       },
     }),
   ],
@@ -44,6 +67,10 @@ export default defineConfig({
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('pdfjs-dist')) return 'vendor-pdf';
+          // Lazy-route-only / shell-queue libraries get their own chunks so
+          // the login page never downloads them (second-pass audit).
+          if (id.includes('react-zoom-pan-pinch')) return 'vendor-zoom';
+          if (id.includes('/dexie/')) return 'vendor-dexie';
           if (
             id.includes('/recharts/') ||
             id.includes('victory-vendor') ||
@@ -65,4 +92,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import {
   EQUIPMENT_STATUSES,
@@ -400,9 +400,40 @@ export default function SystemsAndEquipmentPage({
     });
   }, [loadReferenceData, loadEquipment, loadSummary, run]);
 
+  // Mount loads everything once; afterwards an equipment-filter change
+  // refetches ONLY equipment and a summary-mode change ONLY the summary —
+  // reloadAll on every filter change was 3 requests where 1 suffices
+  // (second-pass audit). Post-mutation handlers still call reloadAll.
+  const mountedRef = useRef(false);
   useEffect(() => {
-    void reloadAll();
-  }, [reloadAll]);
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      void reloadAll();
+      return;
+    }
+    void run(async () => {
+      try {
+        await loadEquipment();
+        setLoadFailed(false);
+      } catch {
+        setLoadFailed(true);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadEquipment]);
+  const summaryModeRef = useRef(summaryMode);
+  useEffect(() => {
+    if (summaryModeRef.current === summaryMode) return;
+    summaryModeRef.current = summaryMode;
+    void run(async () => {
+      try {
+        await loadSummary();
+      } catch {
+        setLoadFailed(true);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaryMode]);
 
   const buildingNameById = new Map(buildings.map((b) => [b.id ?? '', b.nameAr]));
   const buildingCodeById = new Map(buildings.map((b) => [b.id ?? '', b.code]));

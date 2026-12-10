@@ -101,5 +101,6 @@ const floorPlanSchema = new Schema<FloorPlanDocument>(
 );
 
 floorPlanSchema.index({ buildingId: 1, floorId: 1 });
+floorPlanSchema.index({ buildingId: 1, floorId: 1, updatedAt: -1 });
 
 export const FloorPlanModel = model<FloorPlanDocument>('FloorPlan', floorPlanSchema);

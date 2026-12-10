@@ -304,7 +304,9 @@ describe('contractors & suppliers directory (T037)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ code: 'ORANGE', name: 'Orange', assignedSystemCodes: ['WIFI'] })
       .expect(201);
-    expect(created.body.vendor.userModifiedAt).toBeNull();
+    const { VendorModel } = await import('../src/models/vendor.model.js');
+    const storedVendor = await VendorModel.findById(created.body.vendor.id).lean();
+    expect(storedVendor?.userModifiedAt ?? null).toBeNull();
 
     await request(app)
       .post('/api/vendors')
@@ -323,7 +325,9 @@ describe('contractors & suppliers directory (T037)', () => {
       .send({ phone: '01011111111', contactEngineerName: 'مهندس أورانج' })
       .expect(200);
     expect(updated.body.vendor.phone).toBe('01011111111');
-    expect(updated.body.vendor.userModifiedAt).not.toBeNull();
+    const { VendorModel: VendorModelAfter } = await import('../src/models/vendor.model.js');
+    const storedVendorAfter = await VendorModelAfter.findById(created.body.vendor.id).lean();
+    expect(storedVendorAfter?.userModifiedAt).not.toBeNull();
 
     await request(app)
       .patch(`/api/vendors/${created.body.vendor.id}`)

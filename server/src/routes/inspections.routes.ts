@@ -130,10 +130,16 @@ inspectionsRouter.post('/sync', async (req, res, next) => {
     const authReq = req as AuthenticatedRequest;
     const actor = actorOf(authReq);
     const batch = syncBatchSchema.parse(req.body);
-    for (const op of batch.operations) {
-      if (op.operationType !== 'obstacle_retest') continue;
-      const point = await HandoverPointModel.findById(op.handoverPointId);
-      if (point != null) assertRetestAuthorized(actor, point);
+    const retestPointIds = [
+      ...new Set(
+        batch.operations
+          .filter((op) => op.operationType === 'obstacle_retest')
+          .map((op) => op.handoverPointId),
+      ),
+    ];
+    if (retestPointIds.length > 0) {
+      const retestPoints = await HandoverPointModel.find({ _id: { $in: retestPointIds } });
+      for (const point of retestPoints) assertRetestAuthorized(actor, point);
     }
     const results = [];
     for (const op of batch.operations) {

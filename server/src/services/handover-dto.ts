@@ -1,4 +1,5 @@
 import type {
+  ActiveObstacleSummary,
   HandoverPlan,
   HandoverPoint,
   InspectionRecord,
@@ -35,8 +36,6 @@ export function toHandoverPlanDTO(plan: HandoverPlanDocument): HandoverPlan {
     approvedAt: plan.approvedAt ?? undefined,
     exceptionNotes: plan.exceptionNotes,
     approvalSnapshotId: plan.approvalSnapshotId?.toString(),
-    seededFromSource: plan.seededFromSource,
-    userModifiedAt: plan.userModifiedAt,
   };
 }
 
@@ -70,10 +69,6 @@ export function toHandoverPointDTO(point: HandoverPointDocument): HandoverPoint 
             yPercent: point.mapMarker.yPercent,
           },
     isArchived: point.isArchived,
-    archivedAt: point.archivedAt,
-    archivedById: point.archivedById?.toString(),
-    seededFromSource: point.seededFromSource,
-    userModifiedAt: point.userModifiedAt,
   };
 }
 
@@ -81,30 +76,28 @@ export function toObstacleDTO(obstacle: ObstacleDocument): Obstacle {
   return {
     id: obstacle._id.toString(),
     code: obstacle.code,
-    clientOperationId: obstacle.clientOperationId,
     handoverPointId: obstacle.handoverPointId.toString(),
     buildingId: obstacle.buildingId.toString(),
-    floorId: obstacle.floorId?.toString(),
-    spaceId: obstacle.spaceId?.toString(),
     systemId: obstacle.systemId.toString(),
     categoryAr: obstacle.categoryAr,
     descriptionAr: obstacle.descriptionAr,
     severity: obstacle.severity,
     status: obstacle.status,
     responsibleVendorId: obstacle.responsibleVendorId.toString(),
-    reportedById: obstacle.reportedById.toString(),
     reportedAt: obstacle.reportedAt,
     targetDeadline: obstacle.targetDeadline,
-    evidenceFileIds: obstacle.evidenceFileIds,
     resolutionNotes: obstacle.resolutionNotes,
-    resolutionFileIds: obstacle.resolutionFileIds,
-    retestedById: obstacle.retestedById?.toString(),
-    closedAt: obstacle.closedAt ?? undefined,
-    conflictResolvedById: obstacle.conflictResolvedById?.toString(),
-    conflictResolvedAt: obstacle.conflictResolvedAt ?? undefined,
-    conflictResolution: obstacle.conflictResolution,
     isOverdue: computeObstacleIsOverdue(obstacle.status, obstacle.targetDeadline),
     closureDurationDays: computeClosureDurationDays(obstacle.reportedAt, obstacle.closedAt),
+  };
+}
+
+/** Embedded in point rows: count + retest button need only these fields. */
+export function toActiveObstacleSummary(obstacle: ObstacleDocument): ActiveObstacleSummary {
+  return {
+    id: obstacle._id.toString(),
+    code: obstacle.code,
+    categoryAr: obstacle.categoryAr,
   };
 }
 

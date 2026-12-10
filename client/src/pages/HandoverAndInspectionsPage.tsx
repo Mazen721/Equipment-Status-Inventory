@@ -6,6 +6,7 @@ import {
   POINT_HANDOVER_STATUS_BADGES,
   POINT_OPERATION_STATUS_BADGES,
   POINT_READINESS_STATUS_BADGES,
+  type ActiveObstacleSummary,
   type BuildingListItem,
   type HandoverPlanListItem,
   type HandoverPointListItem,
@@ -1090,6 +1091,14 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
   const [fromCache, setFromCache] = useState(false);
   const hasLivePointsRef = useRef(false);
 
+  // Latest refs via a ref so `load` stays stable: depending on
+  // buildingName/refs.systems refired the points fetch when reference
+  // data arrived after mount (duplicate request, second-pass audit).
+  const refsRef = useRef(refs);
+  refsRef.current = refs;
+  const buildingNameRef = useRef(buildingName);
+  buildingNameRef.current = buildingName;
+
   const refreshQueueState = useCallback(async () => {
     const rows = await offlineDb.offlineInspectionQueue.toArray();
     setQueuedPointIds(new Set(rows.filter((r) => r.operationType === 'inspection').map((r) => r.handoverPointId)));
@@ -1117,10 +1126,10 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
         floorId: point.floorId ?? '',
         spaceId: point.spaceId ?? '',
         systemId: point.systemId,
-        buildingNameAr: buildingName(point.buildingId),
+        buildingNameAr: buildingNameRef.current(point.buildingId),
         floorLabelAr: '',
         spaceCode: '',
-        systemShortToken: refs.systems.find((s) => s.id === point.systemId)?.shortToken ?? '',
+        systemShortToken: refsRef.current.systems.find((s) => s.id === point.systemId)?.shortToken ?? '',
         titleAr: point.titleAr,
         status: point.status,
         revision: point.revision,
@@ -1148,7 +1157,7 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
             status: row.status as InspectionStatus,
             revision: row.revision,
             isLocked: false,
-            activeObstacles: (row.linkedObstacles as Obstacle[] | undefined) ?? [],
+            activeObstacles: (row.linkedObstacles as ActiveObstacleSummary[] | undefined) ?? [],
           })),
         );
         setFromCache(true);
@@ -1158,7 +1167,7 @@ function InspectTab({ refs, buildingName, systemName }: InspectTabProps) {
       }
     }
     await queueRefresh;
-  }, [buildingName, refs.systems, refreshQueueState]);
+  }, [refreshQueueState]);
 
   useEffect(() => {
     void run(load);
@@ -1256,7 +1265,7 @@ function InspectPointCard({
     responsibleVendorId: '',
     targetDeadline: '',
   });
-  const [retestTarget, setRetestTarget] = useState<Obstacle | null>(null);
+  const [retestTarget, setRetestTarget] = useState<ActiveObstacleSummary | null>(null);
   const [retestResult, setRetestResult] = useState<string | null>(null);
   const [retestNotes, setRetestNotes] = useState('');
   const [retestPhotos, setRetestPhotos] = useState<File[]>([]);

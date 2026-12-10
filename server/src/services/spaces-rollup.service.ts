@@ -1,6 +1,7 @@
 import {
   ROOM_ATTRIBUTES,
   type BuildingReadinessRollup,
+  type RoomAttributeKey,
   type SpaceRollupTotals,
   type SpacesRollupsResponse,
 } from 'shared';
@@ -14,7 +15,13 @@ import { SpaceModel, type SpaceDocument } from '../models/space.model.js';
 // `unknown` (a blank survey cell) is reported separately and never treated
 // as a gap.
 
-export function emptySpaceRollupTotals(): SpaceRollupTotals {
+// Internal accumulation keeps per-attribute gaps; the DTO no longer ships
+// them (22 entries × every building, zero client readers — second-pass audit).
+export type SpaceRollupTotalsInternal = SpaceRollupTotals & {
+  attributeGaps: Array<{ attributeKey: RoomAttributeKey; missingCount: number; inactiveCount: number }>;
+};
+
+export function emptySpaceRollupTotals(): SpaceRollupTotalsInternal {
   return {
     totalSpaces: 0,
     smartClassroomsCount: 0,
@@ -43,7 +50,24 @@ export type SpaceRollupSource = Pick<
   'buildingId' | 'attributes' | 'peripheralsSummary'
 >;
 
-export function accumulateSpaceRollup(totals: SpaceRollupTotals, space: SpaceRollupSource): void {
+// Only attribute states (+ screen quantity + peripheral counters) feed the
+// rollups. Selecting the full 22-attribute profile (rawText/specNote/…)
+// for all 241 spaces on every rollup/dashboard/readiness read was useless
+// Atlas→Railway transfer (second-pass perf audit).
+export const SPACE_ROLLUP_SELECT = [
+  'buildingId',
+  ...ROOM_ATTRIBUTES.map((attribute) => `attributes.${attribute.key}.state`),
+  'attributes.interactiveScreen.quantity',
+  'peripheralsSummary.labPcCount',
+  'peripheralsSummary.officePcCount',
+  'peripheralsSummary.zeroThinClientCount',
+  'peripheralsSummary.printerBwCount',
+  'peripheralsSummary.printerColorCount',
+  'peripheralsSummary.copierCount',
+  'peripheralsSummary.scannerCount',
+].join(' ');
+
+export function accumulateSpaceRollup(totals: SpaceRollupTotalsInternal, space: SpaceRollupSource): void {
   totals.totalSpaces += 1;
   const screen = space.attributes.interactiveScreen;
   if (screen?.state === 'operating') {
@@ -67,7 +91,7 @@ export function accumulateSpaceRollup(totals: SpaceRollupTotals, space: SpaceRol
   }
 }
 
-export function computeSpaceRollupTotals(spaces: readonly SpaceRollupSource[]): SpaceRollupTotals {
+export function computeSpaceRollupTotals(spaces: readonly SpaceRollupSource[]): SpaceRollupTotalsInternal {
   const totals = emptySpaceRollupTotals();
   for (const space of spaces) accumulateSpaceRollup(totals, space);
   return totals;
@@ -86,14 +110,17 @@ export function toBuildingReadinessRollup(totals: SpaceRollupTotals): BuildingRe
 }
 
 /** Per-building rollups + campus totals across non-archived spaces. */
-export async function loadSpacesRollups(): Promise<SpacesRollupsResponse> {
+export async function loadSpacesRollups(
+  prefetchedBuildings?: Array<{ _id: { toString(): string }; code: string; nameAr: string }>,
+): Promise<SpacesRollupsResponse> {
   const [buildings, spaces] = await Promise.all([
-    BuildingModel.find({ isArchived: false }).sort({ sortOrder: 1 }).select('code nameAr').lean(),
+    prefetchedBuildings ??
+      BuildingModel.find({ isArchived: false }).sort({ sortOrder: 1 }).select('code nameAr').lean(),
     SpaceModel.find({ isArchived: false })
-      .select('buildingId attributes peripheralsSummary')
-      .lean(),
+      .select(SPACE_ROLLUP_SELECT)
+      .lean() as unknown as Promise<SpaceRollupSource[]>,
   ]);
-  const totalsByBuildingId = new Map<string, SpaceRollupTotals>();
+  const totalsByBuildingId = new Map<string, SpaceRollupTotalsInternal>();
   const campus = emptySpaceRollupTotals();
   for (const space of spaces) {
     accumulateSpaceRollup(campus, space);
@@ -102,13 +129,17 @@ export async function loadSpacesRollups(): Promise<SpacesRollupsResponse> {
     accumulateSpaceRollup(buildingTotals, space);
     totalsByBuildingId.set(buildingId, buildingTotals);
   }
+  const stripGaps = (totals: SpaceRollupTotalsInternal): SpaceRollupTotals => {
+    const { attributeGaps: _gaps, ...rest } = totals;
+    return rest;
+  };
   return {
     buildings: buildings.map((building) => ({
       buildingId: building._id.toString(),
       buildingCode: building.code,
       buildingNameAr: building.nameAr,
-      ...(totalsByBuildingId.get(building._id.toString()) ?? emptySpaceRollupTotals()),
+      ...stripGaps(totalsByBuildingId.get(building._id.toString()) ?? emptySpaceRollupTotals()),
     })),
-    campus,
+    campus: stripGaps(campus),
   };
 }

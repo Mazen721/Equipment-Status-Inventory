@@ -50,8 +50,6 @@ function toAssessmentDTO(
     universityInfo: assessment.universityInfo,
     generalNotes: assessment.generalNotes,
     signOff: assessment.signOff,
-    seededFromSource: assessment.seededFromSource,
-    userModifiedAt: assessment.userModifiedAt,
   };
 }
 
@@ -61,15 +59,12 @@ function toItemView(
   evidenceDocuments: ReadinessEvidenceDocument[],
 ): ReadinessItemView {
   const base: ReadinessItem = {
-    id: item._id.toString(),
     code: item.code,
     sectionNumber: item.sectionNumber,
-    sectionTitleEn: item.sectionTitleEn,
     sectionTitleAr: item.sectionTitleAr,
     subTableIndex: item.subTableIndex,
     subTableCode: item.subTableCode,
     subTableTitle: item.subTableTitle,
-    sortOrder: item.sortOrder,
     promptEn: item.promptEn,
     promptAr: item.promptAr,
     referenceBenchmarkEn: item.referenceBenchmarkEn,
@@ -91,10 +86,6 @@ function toItemView(
             status: item.remediationAction.status,
           },
     isArchived: item.isArchived,
-    archivedAt: item.archivedAt,
-    archivedById: item.archivedById?.toString(),
-    seededFromSource: item.seededFromSource,
-    userModifiedAt: item.userModifiedAt,
   };
   return {
     ...base,
@@ -151,7 +142,6 @@ async function buildOverview(includeArchived: boolean): Promise<ReadinessOvervie
   return {
     assessment: assessment == null ? null : toAssessmentDTO(assessment),
     items: items.map((item) => toItemView(item, liveMetrics, evidenceOf(item, evidenceById))),
-    liveMetrics,
     sectionScores,
     subTableScores,
     totals,

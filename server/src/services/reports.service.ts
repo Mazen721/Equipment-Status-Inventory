@@ -33,7 +33,6 @@ import {
   type SpacesSurveyReportData,
 } from 'shared';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
-import { BuildingModel } from '../models/building.model.js';
 import { computeIsLicenseExpired } from '../models/equipment-item.model.js';
 import { HandoverApprovalSnapshotModel } from '../models/handover-approval-snapshot.model.js';
 import { HandoverPlanModel } from '../models/handover-plan.model.js';
@@ -47,14 +46,12 @@ import {
 } from '../models/obstacle.model.js';
 import { ReadinessAssessmentModel } from '../models/readiness-assessment.model.js';
 import { ReadinessItemModel } from '../models/readiness-item.model.js';
-import { SystemCategoryModel } from '../models/system-category.model.js';
-import { UserModel } from '../models/user.model.js';
-import { VendorModel } from '../models/vendor.model.js';
 import {
   EQUIPMENT_STATUS_LABELS_EN,
   buildMohesrEquipmentWorkbookBuffer,
   loadMohesrEquipmentExportData,
 } from './excel-equipment.service.js';
+import { getReferenceNameMaps, type ReferenceNameMaps } from './reference-cache.js';
 import {
   buildSpacesSurveyWorkbookBuffer,
   loadSpaceSurveyExportRows,
@@ -120,27 +117,11 @@ function isoOrNull(date: Date | null | undefined): string | null {
   return date == null ? null : date.toISOString();
 }
 
-interface NameMaps {
-  buildingNameById: Map<string, string>;
-  systemNameById: Map<string, string>;
-  vendorNameById: Map<string, string>;
-  userNameById: Map<string, string>;
-}
-
-async function loadNameMaps(): Promise<NameMaps> {
-  const [buildings, systems, vendors, users] = await Promise.all([
-    BuildingModel.find().select('nameAr').lean(),
-    SystemCategoryModel.find().select('nameAr').lean(),
-    VendorModel.find().select('name').lean(),
-    UserModel.find().select('fullNameAr').lean(),
-  ]);
-  return {
-    buildingNameById: new Map(buildings.map((b) => [b._id.toString(), b.nameAr])),
-    systemNameById: new Map(systems.map((s) => [s._id.toString(), s.nameAr])),
-    vendorNameById: new Map(vendors.map((v) => [v._id.toString(), v.name])),
-    userNameById: new Map(users.map((u) => [u._id.toString(), u.fullNameAr])),
-  };
-}
+// Label maps come from the 60s reference cache: fetching four whole
+// collections per report just to resolve names was pure round-trip waste
+// (second-pass perf audit). Invalidated on reference-data writes.
+type NameMaps = ReferenceNameMaps;
+const loadNameMaps = getReferenceNameMaps;
 
 function startOfUtcDay(date: Date): Date {
   const start = new Date(date);
@@ -162,14 +143,38 @@ async function buildDailyHandoverReport(
   const dayEnd = new Date(dayStart.getTime() + DAY_MS);
   const inDay = { $gte: dayStart, $lt: dayEnd };
 
-  const records = await InspectionRecordModel.find({
-    syncedAt: inDay,
-    syncOutcome: { $ne: 'duplicate_noop' },
-  })
-    .sort({ syncedAt: 1 })
-    .lean();
-  const pointIds = [...new Set(records.map((record) => record.handoverPointId.toString()))];
-  const points = await HandoverPointModel.find({ _id: { $in: pointIds } }).lean();
+  const obstacleFilter: Record<string, unknown> = { reportedAt: inDay };
+  if (query.buildingId != null) obstacleFilter.buildingId = query.buildingId;
+  if (query.systemId != null) obstacleFilter.systemId = query.systemId;
+  if (query.vendorId != null) obstacleFilter.responsibleVendorId = query.vendorId;
+  // Records, obstacles and label maps are independent — one parallel batch
+  // instead of three sequential Atlas round trips (second-pass audit).
+  const [records, newObstacles, names] = await Promise.all([
+    InspectionRecordModel.find({
+      syncedAt: inDay,
+      syncOutcome: { $ne: 'duplicate_noop' },
+    })
+      .sort({ syncedAt: 1 })
+      .lean(),
+    ObstacleModel.find(obstacleFilter).sort({ reportedAt: 1 }).lean(),
+    loadNameMaps(),
+  ]);
+  // One union lookup for inspection points + obstacle points (was two
+  // sequential point queries, the second only for obstacle point codes).
+  const pointIds = [
+    ...new Set([
+      ...records.map((record) => record.handoverPointId.toString()),
+      ...newObstacles.map((obstacle) => obstacle.handoverPointId.toString()),
+    ]),
+  ];
+  const points =
+    pointIds.length === 0
+      ? []
+      : await HandoverPointModel.find({ _id: { $in: pointIds } })
+          .select(
+            'code titleAr buildingId systemId descriptionAr handoverStatus readinessStatus operationStatus',
+          )
+          .lean();
   await backfillLeanPointStatusFieldsMany(points);
   const pointById = new Map(points.map((point) => [point._id.toString(), point]));
   const visibleRecords = records.filter((record) => {
@@ -179,23 +184,7 @@ async function buildDailyHandoverReport(
     if (query.systemId != null && point.systemId.toString() !== query.systemId) return false;
     return true;
   });
-
-  const obstacleFilter: Record<string, unknown> = { reportedAt: inDay };
-  if (query.buildingId != null) obstacleFilter.buildingId = query.buildingId;
-  if (query.systemId != null) obstacleFilter.systemId = query.systemId;
-  if (query.vendorId != null) obstacleFilter.responsibleVendorId = query.vendorId;
-  const newObstacles = await ObstacleModel.find(obstacleFilter).sort({ reportedAt: 1 }).lean();
-  const names = await loadNameMaps();
   const pointCodeById = new Map(points.map((point) => [point._id.toString(), point.code]));
-  const obstaclePointIds = newObstacles
-    .map((obstacle) => obstacle.handoverPointId.toString())
-    .filter((id) => !pointCodeById.has(id));
-  if (obstaclePointIds.length > 0) {
-    const obstaclePoints = await HandoverPointModel.find({ _id: { $in: obstaclePointIds } })
-      .select('code')
-      .lean();
-    for (const point of obstaclePoints) pointCodeById.set(point._id.toString(), point.code);
-  }
 
   const summary = { inspectedCount: 0, passedCount: 0, blockedCount: 0, notTestableCount: 0 };
   for (const record of visibleRecords) {
@@ -293,17 +282,22 @@ async function buildObstaclesReport(
   if (query.dateTo != null) reportedAt.$lt = new Date(startOfUtcDay(query.dateTo).getTime() + DAY_MS);
   if (Object.keys(reportedAt).length > 0) filter.reportedAt = reportedAt;
 
-  const obstacles = await ObstacleModel.find(filter).sort({ reportedAt: -1 }).lean();
+  const [obstacles, names] = await Promise.all([
+    ObstacleModel.find(filter).sort({ reportedAt: -1 }).lean(),
+    loadNameMaps(),
+  ]);
   const pointIds = [...new Set(obstacles.map((o) => o.handoverPointId.toString()))];
-  const points = await HandoverPointModel.find({ _id: { $in: pointIds } })
-    .select('code descriptionAr handoverStatus readinessStatus operationStatus')
-    .lean();
+  const points =
+    pointIds.length === 0
+      ? []
+      : await HandoverPointModel.find({ _id: { $in: pointIds } })
+          .select('code descriptionAr handoverStatus readinessStatus operationStatus')
+          .lean();
   await backfillLeanPointStatusFieldsMany(points);
   const pointCodeById = new Map(points.map((point) => [point._id.toString(), point.code]));
   const pointLabelsById = new Map(
     points.map((point) => [point._id.toString(), pointStatusLabels(point)]),
   );
-  const names = await loadNameMaps();
   const now = Date.now();
   const rows = obstacles.map((obstacle) =>
     toObstacleReportRow(obstacle, pointCodeById, names, now, pointLabelsById),
@@ -426,9 +420,14 @@ async function buildSpacesSurveyReport(
   query: ReportExportQuery,
   context: ReportBuildContext,
 ): Promise<SpacesSurveyReportData> {
-  const exportRows = await loadSpaceSurveyExportRows(query.buildingId);
-  const buildings = await BuildingModel.find().select('code nameAr').lean();
-  const buildingNameByCode = new Map(buildings.map((b) => [b.code, b.nameAr]));
+  const [exportRows, names] = await Promise.all([
+    loadSpaceSurveyExportRows(query.buildingId),
+    loadNameMaps(),
+  ]);
+  const buildingNameByCode = new Map<string, string>();
+  for (const [id, code] of names.buildingCodeById) {
+    buildingNameByCode.set(code, names.buildingNameById.get(id) ?? '');
+  }
 
   const totalsByBuilding = new Map<string, SpacesSurveyReportData['buildingTotals'][number]>();
   const rows: SpacesSurveyReportData['rows'] = exportRows.map((row) => {

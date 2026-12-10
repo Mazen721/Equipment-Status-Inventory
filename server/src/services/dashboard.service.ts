@@ -7,18 +7,19 @@ import {
 } from 'shared';
 import { BuildingModel, type BuildingDocument } from '../models/building.model.js';
 import { EquipmentItemModel } from '../models/equipment-item.model.js';
-import { HandoverPlanModel } from '../models/handover-plan.model.js';
+import { HandoverPlanModel, type HandoverPlanDocument } from '../models/handover-plan.model.js';
 import { HandoverPointModel } from '../models/handover-point.model.js';
 import {
   computeObstacleIsOverdue,
   ObstacleModel,
   type ObstacleDocument,
 } from '../models/obstacle.model.js';
-import { ReadinessItemModel } from '../models/readiness-item.model.js';
+import { ReadinessItemModel, type ReadinessItemDocument } from '../models/readiness-item.model.js';
 import { SpaceModel, type SpaceDocument } from '../models/space.model.js';
 import { SystemCategoryModel, type SystemCategoryDocument } from '../models/system-category.model.js';
 import { VendorModel, type VendorDocument } from '../models/vendor.model.js';
 import { computePlanDelay } from './plan-delay.js';
+import { SPACE_ROLLUP_SELECT } from './spaces-rollup.service.js';
 
 const DAY_MS = 86_400_000;
 const ALERT_WINDOW_DAYS = 30;
@@ -71,6 +72,10 @@ function addPointStatus(counts: PointStatusCounts, status: InspectionStatus, amo
 
 type MatrixBuildingRow = Pick<BuildingDocument, '_id' | 'code' | 'nameAr'>;
 type MatrixSystemRow = Pick<SystemCategoryDocument, '_id' | 'code' | 'nameAr' | 'shortToken'>;
+// Superset rows shared by the matrix and plan alerts (one fetch each).
+type DashboardBuildingRow = MatrixBuildingRow & Pick<BuildingDocument, 'isOutdoorZone'>;
+type DashboardSystemRow = MatrixSystemRow &
+  Pick<SystemCategoryDocument, 'isActive' | 'showInProgressMatrix'>;
 type DashboardObstacleRow = Pick<
   ObstacleDocument,
   '_id' | 'code' | 'descriptionAr' | 'severity' | 'status' | 'responsibleVendorId' | 'targetDeadline'
@@ -85,16 +90,15 @@ interface MatrixData {
   grandTotals: PointStatusCounts;
 }
 
-async function loadMatrixData(): Promise<MatrixData> {
-  const [buildings, systems] = await Promise.all([
-    BuildingModel.find({ isArchived: false, isOutdoorZone: false })
-      .sort({ sortOrder: 1 })
-      .select('code nameAr')
-      .lean(),
-    SystemCategoryModel.find({ isActive: true, showInProgressMatrix: true })
-      .select('code nameAr shortToken')
-      .lean(),
-  ]);
+async function loadMatrixData(
+  allBuildings: DashboardBuildingRow[],
+  allSystems: DashboardSystemRow[],
+): Promise<MatrixData> {
+  // Matrix population is a subset of the superset rows the overview already
+  // fetched for plan alerts — filtering here instead of querying buildings
+  // and systems a second time (2026-12-10 second-pass perf audit).
+  const buildings = allBuildings.filter((building) => !building.isOutdoorZone);
+  const systems = allSystems.filter((system) => system.isActive && system.showInProgressMatrix);
   // The KPI point totals headline the matrix, so the aggregation is scoped
   // to exactly the matrix population (matrix buildings × matrix systems,
   // non-archived): a point in a non-matrix system can never make the KPI
@@ -301,6 +305,7 @@ async function licenseAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert
     warrantyOrLicenseExpiry: { $ne: null, $lte: windowEnd },
   })
     .sort({ warrantyOrLicenseExpiry: 1 })
+    .select('itemCode description warrantyOrLicenseExpiry')
     .lean();
   const alerts: DashboardAlert[] = [];
   for (const item of expiring) {
@@ -348,17 +353,13 @@ function obstacleAlerts(
   return alerts;
 }
 
-async function planAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert[]> {
-  const [plans, buildings, systems] = await Promise.all([
-    HandoverPlanModel.find({ approvalStatus: 'in_progress', targetEndDate: { $lte: windowEnd } })
-      .sort({ targetEndDate: 1 })
-      .lean(),
-    BuildingModel.find({ isArchived: false }).select('code').lean(),
-    SystemCategoryModel.find().select('code').lean(),
-  ]);
+async function planAlerts(
+  plans: Array<Pick<HandoverPlanDocument, '_id' | 'buildingId' | 'systemId' | 'targetEndDate' | 'approvalStatus'>>,
+  buildingCodeById: Map<string, string>,
+  systemCodeById: Map<string, string>,
+  now: Date,
+): Promise<DashboardAlert[]> {
   if (plans.length === 0) return [];
-  const buildingCodeById = new Map(buildings.map((b) => [b._id.toString(), b.code]));
-  const systemCodeById = new Map(systems.map((s) => [s._id.toString(), s.code]));
   // R2-024: derive the dashboard's delay flag from the same shared rule the
   // Handover Plans list uses (raw counts + calendar-day boundary). Without
   // this, a plan that is past its target date but has actually finished every
@@ -424,17 +425,15 @@ async function planAlerts(windowEnd: Date, now: Date): Promise<DashboardAlert[]>
   return alerts;
 }
 
-async function applyAlerts(
+function applyAlerts(
   overview: DashboardOverview,
   obstacles: DashboardObstacleRow[],
+  licenses: DashboardAlert[],
+  plans: DashboardAlert[],
+  equipmentCount: number,
   now: Date,
-): Promise<void> {
+): void {
   const windowEnd = new Date(now.getTime() + ALERT_WINDOW_DAYS * DAY_MS);
-  const [licenses, plans, equipmentCount] = await Promise.all([
-    licenseAlerts(windowEnd, now),
-    planAlerts(windowEnd, now),
-    EquipmentItemModel.countDocuments({ isArchived: false }),
-  ]);
   overview.kpis.licensesExpiringWithin30DaysCount = licenses.length;
   overview.kpis.equipmentCount = equipmentCount;
   const all = [...licenses, ...obstacleAlerts(obstacles, windowEnd, now), ...plans];
@@ -442,10 +441,12 @@ async function applyAlerts(
   overview.alerts = all.slice(0, ALERT_LIMIT);
 }
 
-async function applyReadinessScores(overview: DashboardOverview): Promise<void> {
-  const items = await ReadinessItemModel.find({ isArchived: false })
-    .select('sectionNumber sectionTitleAr sectionTitleEn response')
-    .lean();
+function applyReadinessScores(
+  overview: DashboardOverview,
+  items: Array<
+    Pick<ReadinessItemDocument, 'sectionNumber' | 'sectionTitleAr' | 'sectionTitleEn' | 'response'>
+  >,
+): void {
   const sections = new Map<number, DashboardOverview['readinessSectionScores'][number]>();
   for (const item of items) {
     let section = sections.get(item.sectionNumber);
@@ -485,25 +486,59 @@ async function applyReadinessScores(overview: DashboardOverview): Promise<void> 
 
 export async function buildDashboardOverview(): Promise<DashboardOverview> {
   const overview = emptyOverview();
+  const now = new Date();
+  const windowEnd = new Date(now.getTime() + ALERT_WINDOW_DAYS * DAY_MS);
   // Lean+select rows only: hydrating every space/obstacle document was the
-  // dashboard's dominant cost (~110ms locally before this change). Alerts
-  // and readiness scores are independent of the matrix batch, so they run
-  // concurrently instead of as two extra sequential DB round trips — each
-  // sequential trip is a full Egypt→Railway→Atlas latency on the live site.
-  const [matrix, obstacles, vendors, spaces] = await Promise.all([
-    loadMatrixData(),
+  // dashboard's dominant cost (~110ms locally before this change). Every
+  // independent query now starts in ONE parallel batch (second-pass audit:
+  // the old two-phase assembly serialized 5 Atlas round trips; buildings
+  // and systems were also fetched twice). Only the two aggregations that
+  // depend on fetched ids (matrix cells, plan scope counts) wait.
+  const [
+    buildings,
+    systems,
+    obstacles,
+    vendors,
+    spaces,
+    licenses,
+    duePlans,
+    equipmentCount,
+    readinessItems,
+  ] = await Promise.all([
+    BuildingModel.find({ isArchived: false })
+      .sort({ sortOrder: 1 })
+      .select('code nameAr isOutdoorZone')
+      .lean(),
+    SystemCategoryModel.find()
+      .select('code nameAr shortToken isActive showInProgressMatrix')
+      .lean(),
     ObstacleModel.find()
       .select('code descriptionAr severity status responsibleVendorId targetDeadline')
       .lean(),
     VendorModel.find().select('code name isActive').lean(),
-    SpaceModel.find({ isArchived: false }).select('attributes peripheralsSummary').lean(),
+    SpaceModel.find({ isArchived: false })
+      .select(SPACE_ROLLUP_SELECT)
+      .lean() as unknown as Promise<DashboardSpaceRow[]>,
+    licenseAlerts(windowEnd, now),
+    HandoverPlanModel.find({ approvalStatus: 'in_progress', targetEndDate: { $lte: windowEnd } })
+      .sort({ targetEndDate: 1 })
+      .select('buildingId systemId targetEndDate approvalStatus')
+      .lean(),
+    EquipmentItemModel.countDocuments({ isArchived: false }),
+    ReadinessItemModel.find({ isArchived: false })
+      .select('sectionNumber sectionTitleAr sectionTitleEn response')
+      .lean(),
+  ]);
+  const buildingCodeById = new Map(buildings.map((b) => [b._id.toString(), b.code]));
+  const systemCodeById = new Map(systems.map((s) => [s._id.toString(), s.code]));
+  const [matrix, planAlertRows] = await Promise.all([
+    loadMatrixData(buildings, systems),
+    planAlerts(duePlans, buildingCodeById, systemCodeById, now),
   ]);
   applyMatrix(overview, matrix);
   applyObstacles(overview, obstacles, vendors);
   applyRooms(overview, spaces);
-  await Promise.all([
-    applyAlerts(overview, obstacles, new Date()),
-    applyReadinessScores(overview),
-  ]);
+  applyAlerts(overview, obstacles, licenses, planAlertRows, equipmentCount, now);
+  applyReadinessScores(overview, readinessItems);
   return overview;
 }

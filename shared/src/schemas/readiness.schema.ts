@@ -46,18 +46,17 @@ export const readinessAssessmentSchema = z.object({
 });
 export type ReadinessAssessment = z.infer<typeof readinessAssessmentSchema>;
 
+// Slim read DTO: id/sectionTitleEn/sortOrder stay in the DB (items are
+// keyed and patched by code; English section titles ride sectionScores).
 export const readinessItemSchema = z.object({
-  id: objectId.optional(),
   code: z.string().min(1),
   sectionNumber: z.number().int().min(1).max(6),
-  sectionTitleEn: z.string().min(1),
   sectionTitleAr: z.string().min(1),
   // Storage identity: exactly 20 sub-tables (2.C_D merged) — index 21+ can
   // never exist (data-model.md §2.10).
   subTableIndex: z.number().int().min(1).max(20),
   subTableCode: z.enum(READINESS_SUB_TABLE_CODES),
   subTableTitle: z.string().optional(),
-  sortOrder: z.number().int().min(1),
   promptEn: z.string().min(1),
   promptAr: z.string().optional(),
   referenceBenchmarkEn: z.string().optional(),
@@ -178,7 +177,6 @@ export interface ReadinessSubTableScore extends ReadinessScoreBucket {
 export interface ReadinessOverviewResponse {
   assessment: ReadinessAssessment | null;
   items: ReadinessItemView[];
-  liveMetrics: ReadinessLiveMetrics;
   sectionScores: ReadinessSectionScore[];
   subTableScores: ReadinessSubTableScore[];
   totals: ReadinessScoreBucket;

@@ -6,12 +6,20 @@ import {
   type EquipmentSummaryMode,
   type MohesrEquipmentCategory,
 } from 'shared';
-import { DcReadinessItemModel, computeDcHasIssue } from '../models/dc-readiness-item.model.js';
+import {
+  DcReadinessItemModel,
+  computeDcHasIssue,
+  type DcReadinessItemDocument,
+} from '../models/dc-readiness-item.model.js';
 import {
   EquipmentItemModel,
   computeIsLicenseExpired,
+  type EquipmentItemDocument,
 } from '../models/equipment-item.model.js';
-import { ReadinessAssessmentModel } from '../models/readiness-assessment.model.js';
+import {
+  ReadinessAssessmentModel,
+  type ReadinessAssessmentDocument,
+} from '../models/readiness-assessment.model.js';
 
 const DAY_MS = 86_400_000;
 const EXPIRY_ALERT_WINDOW_DAYS = 30;
@@ -34,21 +42,19 @@ function startOfTodayUtc(): Date {
 // licences are a separate overlay number, never a sixth status column.
 // The optional vendorId narrows every figure to one contractor — used by
 // the contractor-filtered MOHESR equipment report (FR-023 #5).
-export async function loadEquipmentSummary(
+type SummaryItemRow = Pick<
+  EquipmentItemDocument,
+  '_id' | 'itemCode' | 'description' | 'quantity' | 'mohesrCategory' | 'status' | 'warrantyOrLicenseExpiry'
+>;
+type SummaryDcRow = Pick<DcReadinessItemDocument, 'status' | 'notesFlagBlocker'>;
+
+/** Pure summary math over prefetched rows (MOHESR export reuses its rows). */
+export function computeEquipmentSummary(
+  items: readonly SummaryItemRow[],
+  dcItems: readonly SummaryDcRow[],
+  assessment: Pick<ReadinessAssessmentDocument, 'universityInfo'> | null,
   mode: EquipmentSummaryMode,
-  vendorId?: string,
-): Promise<EquipmentSummary> {
-  const itemFilter: Record<string, unknown> = { isArchived: false };
-  const dcFilter: Record<string, unknown> = {};
-  if (vendorId != null) {
-    itemFilter.responsibleVendorId = vendorId;
-    dcFilter.responsibleVendorId = vendorId;
-  }
-  const [items, dcItems, assessment] = await Promise.all([
-    EquipmentItemModel.find(itemFilter).lean(),
-    DcReadinessItemModel.find(dcFilter).lean(),
-    ReadinessAssessmentModel.findOne().lean(),
-  ]);
+): EquipmentSummary {
 
   const matrix = Object.fromEntries(
     MOHESR_EQUIPMENT_CATEGORIES.map((category) => [category, emptyStatusCounts()]),
@@ -106,4 +112,24 @@ export async function loadEquipmentSummary(
           },
     expiringLicenses,
   };
+}
+
+export async function loadEquipmentSummary(
+  mode: EquipmentSummaryMode,
+  vendorId?: string,
+): Promise<EquipmentSummary> {
+  const itemFilter: Record<string, unknown> = { isArchived: false };
+  const dcFilter: Record<string, unknown> = {};
+  if (vendorId != null) {
+    itemFilter.responsibleVendorId = vendorId;
+    dcFilter.responsibleVendorId = vendorId;
+  }
+  const [items, dcItems, assessment] = await Promise.all([
+    EquipmentItemModel.find(itemFilter)
+      .select('itemCode description quantity mohesrCategory status warrantyOrLicenseExpiry')
+      .lean(),
+    DcReadinessItemModel.find(dcFilter).select('status notesFlagBlocker').lean(),
+    ReadinessAssessmentModel.findOne().select('universityInfo').lean(),
+  ]);
+  return computeEquipmentSummary(items, dcItems, assessment, mode);
 }

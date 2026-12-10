@@ -269,7 +269,11 @@ describe('MOHESR Section A — DC readiness (T051)', () => {
       .send({ status: 'operating' })
       .expect(200);
     expect(response.body.item.hasIssue).toBe(false);
-    expect(response.body.item.userModifiedAt).not.toBeNull();
+    // userModifiedAt is DB provenance, no longer shipped in the DTO
+    // (second-pass audit); assert it where it lives.
+    const { DcReadinessItemModel } = await import('../src/models/dc-readiness-item.model.js');
+    const storedDc = await DcReadinessItemModel.findOne({ key: 'ups' }).lean();
+    expect(storedDc?.userModifiedAt).not.toBeNull();
   });
 });
 
@@ -360,7 +364,11 @@ describe('Equipment inventory & derived licence overlay (T053)', () => {
       .send({ status: 'operating' })
       .expect(200);
     expect(patched.body.item.status).toBe('operating');
-    expect(patched.body.item.userModifiedAt).not.toBeNull();
+    const { EquipmentItemModel: EquipmentModelForStamp } = await import(
+      '../src/models/equipment-item.model.js'
+    );
+    const storedItem = await EquipmentModelForStamp.findById(createdId).lean();
+    expect(storedItem?.userModifiedAt).not.toBeNull();
     // Clean up so the summary assertions below stay on the seeded fixture.
     const { EquipmentItemModel } = await import('../src/models/equipment-item.model.js');
     await EquipmentItemModel.deleteOne({ _id: createdId });

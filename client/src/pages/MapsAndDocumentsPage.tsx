@@ -140,15 +140,21 @@ export default function MapsAndDocumentsPage() {
     setSelectedPlanId((current) => current ?? loaded[0]?.id ?? null);
   }, []);
 
+  const [debouncedDocSearch, setDebouncedDocSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedDocSearch(docSearch), 300);
+    return () => clearTimeout(timer);
+  }, [docSearch]);
+
   const loadDocuments = useCallback(async () => {
     const params = new URLSearchParams();
-    if (docSearch.trim() !== '') params.set('search', docSearch.trim());
+    if (debouncedDocSearch.trim() !== '') params.set('search', debouncedDocSearch.trim());
     if (docTypeFilter !== '') params.set('docType', docTypeFilter);
     if (docBuildingFilter !== '') params.set('buildingId', docBuildingFilter);
     if (docSystemFilter !== '') params.set('systemId', docSystemFilter);
     const query = params.toString();
     setDocuments(await apiGet<EngineeringDocumentView[]>(`/documents${query === '' ? '' : `?${query}`}`));
-  }, [docSearch, docTypeFilter, docBuildingFilter, docSystemFilter]);
+  }, [debouncedDocSearch, docTypeFilter, docBuildingFilter, docSystemFilter]);
 
   useEffect(() => {
     // Plans and buildings are independent — fetch in parallel (buildings via

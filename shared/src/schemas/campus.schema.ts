@@ -9,24 +9,21 @@ import {
   type FloorLevel,
   type InspectionStatus,
   type RoomAttributeKey,
+  type RoomAttributeState,
   type SpaceType,
 } from '../enums.js';
 import type { AuditEntry } from './reports.schema.js';
 
 const objectId = z.string().min(1);
 
-// data-model.md §1.4 mixins, spread into the collections they apply to.
-export const provenanceFields = {
-  seededFromSource: z.boolean().optional(),
-  userModifiedAt: z.coerce.date().nullable().optional(),
-  // R2-022: records written by the Excel importers carry this marker so a
-  // later seed can distinguish user-supplied data from canonical seed data.
-  importedAt: z.coerce.date().nullable().optional(),
-};
+// data-model.md §1.4 mixins. Provenance (seededFromSource/userModifiedAt/
+// importedAt) and archive metadata (archivedAt/archivedById) stay in the
+// database for seed/import protection, but are NOT shipped in DTOs: no
+// client code reads them and they cost ~46–64 B on every list row
+// (2026-12-10 second-pass perf audit — «داتا ملهاش لازمة»).
+export const provenanceFields = {};
 export const archiveFields = {
   isArchived: z.boolean().optional(),
-  archivedAt: z.coerce.date().nullable().optional(),
-  archivedById: objectId.optional(),
 };
 
 export const buildingSchema = z.object({
@@ -276,7 +273,14 @@ export const updateSpaceSchema = z
   });
 export type UpdateSpaceRequest = z.infer<typeof updateSpaceSchema>;
 
-export type SpaceListItem = Space & {
+// List rows ship attribute STATES only: the full 22-attribute profile
+// (quantity/sizeInches/specNote/rawText, ~1–2 KB/row) is detail/edit data
+// and the list reads exactly one badge state per row (second-pass audit).
+export type SpaceListItem = Omit<
+  Space,
+  'attributes' | 'peripheralsSummary' | 'rawCode' | 'mapPosition'
+> & {
+  attributes: Record<RoomAttributeKey, { state: RoomAttributeState }>;
   buildingCode: string;
   floorLabelAr: string;
 };
@@ -289,7 +293,9 @@ export interface SpaceLinkedHandoverPoint {
   systemId: string;
 }
 
-export type SpaceDetail = SpaceListItem & {
+export type SpaceDetail = Space & {
+  buildingCode: string;
+  floorLabelAr: string;
   buildingNameAr: string;
   floorLevel: FloorLevel;
   linkedHandoverPoints: SpaceLinkedHandoverPoint[];
@@ -316,7 +322,6 @@ export interface SpaceRollupTotals {
   inactiveElectronicDoorsCount: number;
   wifiMissingCount: number;
   wifiUnknownCount: number;
-  attributeGaps: SpaceAttributeGap[];
 }
 
 export type BuildingSpaceRollup = SpaceRollupTotals & {

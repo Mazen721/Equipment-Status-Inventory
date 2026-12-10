@@ -73,6 +73,7 @@ const engineeringDocumentSchema = new Schema<EngineeringDocumentDocument>(
 );
 
 engineeringDocumentSchema.index({ buildingId: 1, systemId: 1, docType: 1 });
+engineeringDocumentSchema.index({ updatedAt: -1 });
 
 export const EngineeringDocumentModel = model<EngineeringDocumentDocument>(
   'EngineeringDocument',

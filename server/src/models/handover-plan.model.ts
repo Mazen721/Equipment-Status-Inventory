@@ -47,5 +47,7 @@ const handoverPlanSchema = new Schema<HandoverPlanDocument>(
 );
 
 handoverPlanSchema.index({ buildingId: 1, systemId: 1 }, { unique: true });
+// Dashboard plan-deadline alerts filter/sort by these (second-pass audit).
+handoverPlanSchema.index({ approvalStatus: 1, targetEndDate: 1 });
 
 export const HandoverPlanModel = model<HandoverPlanDocument>('HandoverPlan', handoverPlanSchema);

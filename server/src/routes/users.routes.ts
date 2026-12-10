@@ -13,6 +13,7 @@ import { referenceDataCache } from '../middleware/cache.js';
 import { AppError, notFoundError } from '../middleware/error-handler.js';
 import { UserModel, type UserDocument } from '../models/user.model.js';
 import { runAudited } from '../services/audit.service.js';
+import { invalidateReferenceNameMaps } from '../services/reference-cache.js';
 
 export const usersRouter = Router();
 
@@ -141,6 +142,7 @@ usersRouter.post(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.status(201).json({ user: toUserDTO(created) });
     } catch (err) {
       next(err);
@@ -220,6 +222,7 @@ usersRouter.patch(
           },
         ],
       );
+      invalidateReferenceNameMaps();
       res.json({ user: toUserDTO(updated) });
     } catch (err) {
       next(err);

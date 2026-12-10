@@ -13,7 +13,11 @@ import {
 } from '../models/equipment-item.model.js';
 import { SpaceModel } from '../models/space.model.js';
 import { SystemCategoryModel } from '../models/system-category.model.js';
-import { computeSpaceRollupTotals } from './spaces-rollup.service.js';
+import {
+  SPACE_ROLLUP_SELECT,
+  computeSpaceRollupTotals,
+  type SpaceRollupSource,
+} from './spaces-rollup.service.js';
 
 // Live inventory metrics + compliance scoring for the MOHESR Digital
 // Readiness module (FR-021, data-model.md §2.10). Live values are computed
@@ -119,8 +123,8 @@ export async function computeLiveMetrics(): Promise<ReadinessLiveMetrics> {
     // Lean+select: full hydration of 241 spaces + all equipment on every
     // readiness read was ~90ms locally (2026-12-10 perf audit).
     SpaceModel.find({ isArchived: false })
-      .select('buildingId attributes peripheralsSummary')
-      .lean(),
+      .select(SPACE_ROLLUP_SELECT)
+      .lean() as unknown as Promise<SpaceRollupSource[]>,
     EquipmentItemModel.find({ isArchived: false })
       .select('systemId seedKey description quantity warrantyOrLicenseExpiry')
       .lean(),

@@ -1,6 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { UserRole } from 'shared';
-import { wipeOfflineDatabase } from '../offline/db.js';
+// Dexie (~33 KB gz) loads lazily: only logout needs the wipe, and the
+// offline queue itself lives on the handover route.
+const wipeOfflineDatabase = async (): Promise<void> => {
+  const { wipeOfflineDatabase: wipe } = await import('../offline/db.js');
+  await wipe();
+};
 import { apiGet, apiPost, clearStoredToken, getStoredToken, storeToken } from './api-client.js';
 import {
   clearReferenceData,
@@ -28,6 +33,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshUnreadCount: () => Promise<void>;
+  decrementUnreadCount: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,6 +47,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isRestoring, setIsRestoring] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Marking one notification read decrements locally instead of paying a
+  // full /auth/me round trip to recount (second-pass audit).
+  const decrementUnreadCount = useCallback(() => {
+    setUnreadCount((count) => Math.max(0, count - 1));
+  }, []);
 
   const refreshUnreadCount = useCallback(async () => {
     try {
@@ -86,30 +98,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (identifier: string, password: string): Promise<SessionUser> => {
-    const response = await apiPost<{ token: string; user: SessionUser }>('/auth/login', {
-      identifier,
-      password,
-    });
-    storeToken(response.token);
-    setUser(response.user);
-    void refreshUnreadCount();
-    return response.user;
-  }, [refreshUnreadCount]);
+  const prewarmReferenceData = useCallback(() => {
+    for (const load of [getBuildings, getSystems, getVendors, getUserDirectory]) {
+      void load().catch(() => undefined);
+    }
+  }, []);
+
+  const login = useCallback(
+    async (identifier: string, password: string): Promise<SessionUser> => {
+      const response = await apiPost<{
+        token: string;
+        user: SessionUser;
+        unreadNotifications?: number;
+      }>('/auth/login', { identifier, password });
+      storeToken(response.token);
+      setUser(response.user);
+      setUnreadCount(response.unreadNotifications ?? 0);
+      prewarmReferenceData();
+      return response.user;
+    },
+    [prewarmReferenceData],
+  );
 
   // Showcase sign-in: the server only honours this when it runs with
   // ENABLE_DEMO_LOGIN=true (the login page hides the buttons otherwise).
   const demoLogin = useCallback(
     async (role: UserRole): Promise<SessionUser> => {
-      const response = await apiPost<{ token: string; user: SessionUser }>('/auth/demo-login', {
-        role,
-      });
+      const response = await apiPost<{
+        token: string;
+        user: SessionUser;
+        unreadNotifications?: number;
+      }>('/auth/demo-login', { role });
       storeToken(response.token);
       setUser(response.user);
-      void refreshUnreadCount();
+      setUnreadCount(response.unreadNotifications ?? 0);
+      prewarmReferenceData();
       return response.user;
     },
-    [refreshUnreadCount],
+    [prewarmReferenceData],
   );
 
   const logout = useCallback(async () => {
@@ -143,8 +169,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       changePassword,
       refreshUnreadCount,
+      decrementUnreadCount,
     }),
-    [user, isRestoring, unreadCount, login, demoLogin, logout, changePassword, refreshUnreadCount],
+    [user, isRestoring, unreadCount, login, demoLogin, logout, changePassword, refreshUnreadCount, decrementUnreadCount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

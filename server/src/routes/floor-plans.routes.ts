@@ -118,8 +118,6 @@ function toFloorPlanView(plan: FloorPlanDocument, fileInfo: Map<string, StoredFi
       xPercent: marker.xPercent,
       yPercent: marker.yPercent,
     })),
-    seededFromSource: plan.seededFromSource,
-    userModifiedAt: plan.userModifiedAt,
   };
 }
 

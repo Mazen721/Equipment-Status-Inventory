@@ -80,6 +80,9 @@ equipmentItemSchema.index({ isArchived: 1, mohesrCategory: 1, status: 1 });
 equipmentItemSchema.index({ isArchived: 1, buildingId: 1, systemId: 1, status: 1 });
 equipmentItemSchema.index({ responsibleVendorId: 1, status: 1 });
 equipmentItemSchema.index({ warrantyOrLicenseExpiry: 1 });
+// License alerts + equipment list sort.
+equipmentItemSchema.index({ isArchived: 1, warrantyOrLicenseExpiry: 1 });
+equipmentItemSchema.index({ itemCode: 1 });
 equipmentItemSchema.index({ 'mapPosition.floorPlanId': 1 });
 
 equipmentItemSchema

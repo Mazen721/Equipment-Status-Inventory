@@ -66,6 +66,8 @@ const inspectionRecordSchema = new Schema<InspectionRecordDocument>(
 
 inspectionRecordSchema.index({ handoverPointId: 1, syncedAt: -1 });
 inspectionRecordSchema.index({ inspectorId: 1, syncedAt: -1 });
+// Daily report filters/sorts by syncedAt alone.
+inspectionRecordSchema.index({ syncedAt: 1 });
 
 export const InspectionRecordModel = model<InspectionRecordDocument>(
   'InspectionRecord',

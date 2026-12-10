@@ -34,6 +34,10 @@ import {
 } from '../models/space.model.js';
 import { recordAuditEntry, runAudited, type AuditActor } from '../services/audit.service.js';
 import {
+  getReferenceNameMaps,
+  invalidateReferenceNameMaps,
+} from '../services/reference-cache.js';
+import {
   buildSpacesSurveyWorkbookBuffer,
   importSpacesSurveyWorkbook,
   loadSpaceSurveyExportRows,
@@ -66,7 +70,7 @@ function toSpaceDTO(
   space: SpaceDocument,
   buildingCode: string,
   floorLabelAr: string,
-): SpaceListItem {
+): Space & { buildingCode: string; floorLabelAr: string } {
   const dto: Space = {
     id: space._id.toString(),
     buildingId: space.buildingId.toString(),
@@ -89,13 +93,41 @@ function toSpaceDTO(
             yPercent: space.mapPosition.yPercent,
           },
     isArchived: space.isArchived,
-    archivedAt: space.archivedAt,
-    archivedById: space.archivedById?.toString(),
-    seededFromSource: space.seededFromSource,
-    userModifiedAt: space.userModifiedAt,
   };
   return { ...dto, buildingCode, floorLabelAr };
 }
+
+// Slim list row: attribute states only (see SpaceListItem). The list query
+// also selects only these fields, so the full profile never leaves Atlas.
+function toSpaceListItem(
+  space: SpaceDocument,
+  buildingCode: string,
+  floorLabelAr: string,
+): SpaceListItem {
+  const attributes = {} as SpaceListItem['attributes'];
+  for (const key of ROOM_ATTRIBUTE_KEYS) {
+    attributes[key] = { state: space.attributes[key]?.state ?? 'unknown' };
+  }
+  return {
+    id: space._id.toString(),
+    buildingId: space.buildingId.toString(),
+    floorId: space.floorId.toString(),
+    code: space.code,
+    nameAr: space.nameAr,
+    spaceType: space.spaceType,
+    studentCapacity: space.studentCapacity,
+    areaSqm: space.areaSqm,
+    attributes,
+    isArchived: space.isArchived,
+    buildingCode,
+    floorLabelAr,
+  };
+}
+
+const SPACE_LIST_SELECT = [
+  'buildingId floorId code nameAr spaceType studentCapacity areaSqm isArchived',
+  ...ROOM_ATTRIBUTE_KEYS.map((key) => `attributes.${key}.state`),
+].join(' ');
 
 function unknownAttributes(): Record<RoomAttributeKey, RoomAttributeValueDocument> {
   const attributes = {} as Record<RoomAttributeKey, RoomAttributeValueDocument>;
@@ -191,21 +223,24 @@ spacesRouter.get('/', requireAuth, requirePasswordChanged, async (req, res, next
       const pattern = new RegExp(escapeRegExp(query.search), 'i');
       filter.$or = [{ code: pattern }, { nameAr: pattern }];
     }
-    const [spaces, total, buildings, floors] = await Promise.all([
+    // Building/floor labels come from the 60s reference cache — fetching
+    // both whole collections to label one page of rows was 2 wasted Atlas
+    // round trips per spaces request (second-pass perf audit).
+    const [spaces, total, names] = await Promise.all([
       SpaceModel.find(filter)
         .sort({ code: 1 })
         .skip((query.page - 1) * query.pageSize)
         .limit(query.pageSize)
+        .select(SPACE_LIST_SELECT)
         .lean() as unknown as Promise<SpaceDocument[]>,
       SpaceModel.countDocuments(filter),
-      BuildingModel.find().select('code').lean(),
-      FloorModel.find().select('labelAr').lean(),
+      getReferenceNameMaps(),
     ]);
-    const buildingCodeById = new Map(buildings.map((b) => [b._id.toString(), b.code]));
-    const floorLabelById = new Map(floors.map((f) => [f._id.toString(), f.labelAr]));
+    const buildingCodeById = names.buildingCodeById;
+    const floorLabelById = names.floorLabelById;
     res.json({
       spaces: spaces.map((space) =>
-        toSpaceDTO(
+        toSpaceListItem(
           space,
           buildingCodeById.get(space.buildingId.toString()) ?? '',
           floorLabelById.get(space.floorId.toString()) ?? '',
@@ -522,6 +557,8 @@ spacesRouter.post(
           },
         ],
       );
+      // The import may have created floors — cached labels must refresh.
+      invalidateReferenceNameMaps();
       res.json(result);
     } catch (err) {
       next(err);

@@ -86,10 +86,6 @@ export function toEquipmentDTO(item: EquipmentItemDocument): EquipmentItem {
     // status is returned untouched alongside it.
     isLicenseExpired: computeIsLicenseExpired(item.warrantyOrLicenseExpiry),
     isArchived: item.isArchived,
-    archivedAt: item.archivedAt,
-    archivedById: item.archivedById?.toString(),
-    seededFromSource: item.seededFromSource,
-    userModifiedAt: item.userModifiedAt,
   };
 }
 

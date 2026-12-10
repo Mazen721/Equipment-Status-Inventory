@@ -125,6 +125,7 @@ const spaceSchema = new Schema<SpaceDocument>(
 
 spaceSchema.index({ buildingId: 1, code: 1 }, { unique: true });
 spaceSchema.index({ isArchived: 1, buildingId: 1, spaceType: 1 });
+spaceSchema.index({ floorId: 1 });
 spaceSchema.index({ 'attributes.electronicDoors.state': 1 });
 spaceSchema.index({ 'attributes.wifi.state': 1 });
 spaceSchema.index({ 'attributes.interactiveScreen.state': 1 });

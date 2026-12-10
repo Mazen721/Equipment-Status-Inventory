@@ -7,10 +7,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ROOM_ATTRIBUTES, type DashboardAlertItem, type DashboardOverview } from 'shared';
-import DashboardCharts from '../components/dashboard/DashboardCharts.js';
+// Recharts (~98 KB gz) loads lazily: the dashboard KPIs/matrix render from
+// the overview response without waiting for the chart library.
+const DashboardCharts = lazy(() => import('../components/dashboard/DashboardCharts.js'));
 import ProgressMatrix from '../components/dashboard/ProgressMatrix.js';
 import KpiCard from '../components/ui/KpiCard.js';
 import { apiGet } from '../lib/api-client.js';
@@ -288,7 +290,9 @@ export default function DashboardPage() {
         />
       </section>
 
-      <DashboardCharts overview={overview} />
+      <Suspense fallback={null}>
+        <DashboardCharts overview={overview} />
+      </Suspense>
 
       <div
         style={{

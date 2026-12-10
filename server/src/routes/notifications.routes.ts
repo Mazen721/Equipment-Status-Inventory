@@ -15,11 +15,18 @@ notificationsRouter.get('/', requireAuth, requirePasswordChanged, async (req, re
     const notifications = await NotificationModel.find({ recipientUserId: authReq.user.id })
       .sort({ createdAt: -1 })
       .limit(100)
+      .select('titleAr bodyAr linkPath isRead createdAt')
       .lean();
+    // Explicit DTO: spreading the raw document leaked _id/recipientUserId/
+    // kind/dedupeKey/__v (~200 B/row the bell never reads).
     res.json({
       notifications: notifications.map((notification) => ({
-        ...notification,
         id: notification._id.toString(),
+        titleAr: notification.titleAr,
+        bodyAr: notification.bodyAr,
+        linkPath: notification.linkPath,
+        isRead: notification.isRead,
+        createdAt: notification.createdAt,
       })),
     });
   } catch (err) {
