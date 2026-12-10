@@ -121,23 +121,104 @@ const handoverApprovalSnapshotSchema = new Schema<HandoverApprovalSnapshotDocume
       ref: 'HandoverPlan',
       required: true,
       unique: true,
+      immutable: true,
     },
-    buildingId: { type: Schema.Types.ObjectId, ref: 'Building', required: true },
-    buildingCode: { type: String, required: true },
-    buildingNameAr: { type: String, required: true },
-    systemId: { type: Schema.Types.ObjectId, ref: 'SystemCategory', required: true },
-    systemCode: { type: String, required: true },
-    systemNameAr: { type: String, required: true },
-    approvedById: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    approvedByNameAr: { type: String, required: true },
-    approvedAt: { type: Date, required: true },
+    buildingId: { type: Schema.Types.ObjectId, ref: 'Building', required: true, immutable: true },
+    buildingCode: { type: String, required: true, immutable: true },
+    buildingNameAr: { type: String, required: true, immutable: true },
+    systemId: { type: Schema.Types.ObjectId, ref: 'SystemCategory', required: true, immutable: true },
+    systemCode: { type: String, required: true, immutable: true },
+    systemNameAr: { type: String, required: true, immutable: true },
+    approvedById: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+    approvedByNameAr: { type: String, required: true, immutable: true },
+    approvedAt: { type: Date, required: true, immutable: true },
+    // The single post-approval mutable field: admins may append exception notes.
     exceptionNotes: { type: String },
-    summaryMetrics: { type: summaryMetricsSchema, required: true },
-    pointRosterSnapshot: { type: [pointRosterEntrySchema], default: [] },
-    obstacleLogSnapshot: { type: [obstacleLogEntrySchema], default: [] },
+    summaryMetrics: { type: summaryMetricsSchema, required: true, immutable: true },
+    pointRosterSnapshot: { type: [pointRosterEntrySchema], default: [], immutable: true },
+    obstacleLogSnapshot: { type: [obstacleLogEntrySchema], default: [], immutable: true },
   },
   { timestamps: true },
 );
+
+// R2-025: `immutable: true` alone silently ignores writes, which hides bugs.
+// These guards fail loudly on any attempted change to a frozen field, while
+// still allowing the documented exceptionNotes append.
+function immutableSnapshotError(): Error {
+  return new Error(
+    'لقطة اعتماد الاستلام مجمّدة — لا يُسمح بتعديل أي حقل بعد الاعتماد باستثناء ملاحظات الاستثناء',
+  );
+}
+
+function assertOnlyExceptionNotesPaths(
+  paths: Iterable<string>,
+  allowed: ReadonlySet<string>,
+): void {
+  for (const path of paths) {
+    if (!allowed.has(path)) throw immutableSnapshotError();
+  }
+}
+
+function assertOnlyExceptionNotesUpdate(update: unknown): void {
+  if (update == null) return;
+  // Update pipelines can rewrite arbitrary fields, so they are never allowed.
+  if (Array.isArray(update)) throw immutableSnapshotError();
+  const record = update as Record<string, unknown>;
+  const allowedSetPaths = new Set(['exceptionNotes', 'updatedAt']);
+  const allowedUnsetPaths = new Set(['exceptionNotes']);
+  // Mongoose timestamps adds `$setOnInsert.createdAt` to every update query.
+  const allowedSetOnInsertPaths = new Set(['createdAt']);
+  const operatorKeys = Object.keys(record).filter((key) => key.startsWith('$'));
+  // A plain document body is treated by Mongoose as an implicit $set.
+  if (operatorKeys.length === 0) {
+    assertOnlyExceptionNotesPaths(Object.keys(record), allowedSetPaths);
+    return;
+  }
+  if (operatorKeys.length !== Object.keys(record).length) throw immutableSnapshotError();
+  for (const operator of operatorKeys) {
+    if (operator !== '$set' && operator !== '$unset' && operator !== '$setOnInsert') {
+      throw immutableSnapshotError();
+    }
+  }
+  const set = (record.$set ?? {}) as Record<string, unknown>;
+  const unset = (record.$unset ?? {}) as Record<string, unknown>;
+  const setOnInsert = (record.$setOnInsert ?? {}) as Record<string, unknown>;
+  assertOnlyExceptionNotesPaths(Object.keys(set), allowedSetPaths);
+  assertOnlyExceptionNotesPaths(Object.keys(unset), allowedUnsetPaths);
+  assertOnlyExceptionNotesPaths(Object.keys(setOnInsert), allowedSetOnInsertPaths);
+}
+
+handoverApprovalSnapshotSchema.pre('save', function (next) {
+  // Creation is the only time frozen fields may be written.
+  if (this.isNew) return next();
+  try {
+    assertOnlyExceptionNotesPaths(
+      this.modifiedPaths(),
+      new Set(['exceptionNotes', 'updatedAt']),
+    );
+  } catch (err) {
+    return next(err as Error);
+  }
+  return next();
+});
+
+handoverApprovalSnapshotSchema.pre('updateOne', function (next) {
+  try {
+    assertOnlyExceptionNotesUpdate(this.getUpdate());
+  } catch (err) {
+    return next(err as Error);
+  }
+  return next();
+});
+
+handoverApprovalSnapshotSchema.pre('findOneAndUpdate', function (next) {
+  try {
+    assertOnlyExceptionNotesUpdate(this.getUpdate());
+  } catch (err) {
+    return next(err as Error);
+  }
+  return next();
+});
 
 export const HandoverApprovalSnapshotModel = model<HandoverApprovalSnapshotDocument>(
   'HandoverApprovalSnapshot',
