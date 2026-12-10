@@ -46,12 +46,12 @@ export default function DesktopHeader({
       <BrandLockup variant="desktop" />
       <nav
         aria-label="التنقل الرئيسي"
+        className="shell-nav"
         style={{
           flex: 1,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: '2px',
           minWidth: 0,
           overflow: 'hidden',
         }}
@@ -67,12 +67,9 @@ export default function DesktopHeader({
                 onNavigate(item.key);
               }}
               aria-current={isActive ? 'page' : undefined}
+              className="shell-nav-link"
               style={{
                 position: 'relative',
-                padding: '8px 14px',
-                fontSize: '15px',
-                fontWeight: 600,
-                whiteSpace: 'nowrap',
                 textDecoration: 'none',
                 color: isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.82)',
               }}
@@ -187,11 +184,11 @@ export default function DesktopHeader({
             {userInitials}
           </span>
           <span
+            className="shell-nav-user-name"
             style={{
               color: '#ffffff',
               fontSize: '14px',
               fontWeight: 600,
-              maxWidth: '140px',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',

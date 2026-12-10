@@ -23,18 +23,35 @@ const SpaceDetailPage = lazy(() => import('./pages/SpaceDetailPage.js'));
 const SystemsAndEquipmentPage = lazy(() => import('./pages/SystemsAndEquipmentPage.js'));
 const VendorsAndUsersPage = lazy(() => import('./pages/VendorsAndUsersPage.js'));
 
-// DESIGN.md §7.1 suggested navigation.
+// DESIGN.md §7.1 suggested navigation. Labels stay short so nine links fit on
+// one row at 1280px without clipping (R2-001); the screen title map below
+// keeps the full Arabic page names for the mobile top bar.
 const NAV_ITEMS: readonly ShellNavItem[] = [
   { key: '/', labelAr: 'الرئيسية' },
   { key: '/buildings', labelAr: 'المباني' },
   { key: '/systems', labelAr: 'الأنظمة' },
-  { key: '/handover', labelAr: 'الاستلام والفحص' },
+  { key: '/handover', labelAr: 'الاستلام' },
   { key: '/obstacles', labelAr: 'المعوقات' },
-  { key: '/equipment', labelAr: 'الأجهزة والمعدات' },
-  { key: '/readiness', labelAr: 'جاهزية التحول الرقمي' },
-  { key: '/maps', labelAr: 'الخرائط والمستندات' },
+  { key: '/equipment', labelAr: 'المعدات' },
+  { key: '/readiness', labelAr: 'الجاهزية' },
+  { key: '/maps', labelAr: 'الخرائط' },
   { key: '/reports', labelAr: 'التقارير' },
 ];
+
+// Full screen titles for the mobile top bar (the nav labels are shortened).
+const SCREEN_TITLES: Record<string, string> = {
+  '/': 'الرئيسية',
+  '/buildings': 'المباني والفراغات',
+  '/systems': 'الأنظمة',
+  '/handover': 'الاستلام والفحص',
+  '/obstacles': 'المعوقات',
+  '/equipment': 'الأجهزة والمعدات',
+  '/readiness': 'جاهزية التحول الرقمي',
+  '/maps': 'الخرائط والمستندات',
+  '/reports': 'التقارير',
+  '/vendors': 'المقاولون وفريق العمل',
+  '/more': 'المزيد',
+};
 
 // DESIGN.md §7.2 suggested dock (max 5 destinations).
 const DOCK_ITEMS: readonly DockItem[] = [
@@ -63,11 +80,6 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   }
   return <>{children}</>;
 }
-
-const EXTRA_TITLES: Record<string, string> = {
-  '/vendors': 'المقاولون وفريق العمل',
-  '/more': 'المزيد',
-};
 
 function MoreMenu({ onNavigate, onLogout }: { onNavigate: (key: string) => void; onLogout: () => void }) {
   const entries = [
@@ -179,7 +191,7 @@ function ShellLayout() {
       screenTitleAr={
         spaceDetailId != null
           ? 'ملف الفراغ'
-          : (activeItem?.labelAr ?? EXTRA_TITLES[location.pathname] ?? 'الرئيسية')
+          : (SCREEN_TITLES[location.pathname] ?? activeItem?.labelAr ?? 'الرئيسية')
       }
       userName={user.fullNameAr}
       userInitials={userInitials(user.fullNameAr)}

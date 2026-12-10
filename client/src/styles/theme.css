@@ -133,6 +133,34 @@ textarea {
   background: var(--glass-nav);
   backdrop-filter: blur(10px);
 }
+
+/* R2-001 — nine text links must sit on one row at 1280px. Compact spacing and
+   a smaller label size apply up to 1366px; the user-name slot also shrinks so
+   long seeded names cannot steal width from the navigation. */
+.shell-nav {
+  gap: 2px;
+}
+.shell-nav-link {
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.shell-nav-user-name {
+  max-width: 140px;
+}
+@media (max-width: 1366px) {
+  .shell-nav {
+    gap: 0;
+  }
+  .shell-nav-link {
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+  .shell-nav-user-name {
+    max-width: 96px;
+  }
+}
 .glass-card {
   background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(12px);
