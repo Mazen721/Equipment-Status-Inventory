@@ -19,6 +19,9 @@ const objectId = z.string().min(1);
 export const provenanceFields = {
   seededFromSource: z.boolean().optional(),
   userModifiedAt: z.coerce.date().nullable().optional(),
+  // R2-022: records written by the Excel importers carry this marker so a
+  // later seed can distinguish user-supplied data from canonical seed data.
+  importedAt: z.coerce.date().nullable().optional(),
 };
 export const archiveFields = {
   isArchived: z.boolean().optional(),

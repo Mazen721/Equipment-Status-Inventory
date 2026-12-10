@@ -8,11 +8,17 @@ import { Schema, type Types } from 'mongoose';
 export interface SeedProvenanceFields {
   seededFromSource: boolean;
   userModifiedAt: Date | null;
+  /**
+   * R2-022: stamped by the Excel importers. Both this AND userModifiedAt stop
+   * a later seed run from overwriting user-supplied data.
+   */
+  importedAt?: Date | null;
 }
 
 export const seedProvenanceSchemaFields = {
   seededFromSource: { type: Boolean, default: false },
   userModifiedAt: { type: Date, default: null },
+  importedAt: { type: Date, default: null },
 } as const;
 
 /** Soft archive: archived rows are excluded from rollups unless an admin asks. */

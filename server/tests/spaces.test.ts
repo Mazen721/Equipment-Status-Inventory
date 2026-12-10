@@ -546,6 +546,9 @@ describe('spaces Excel import/export (T043/T044)', () => {
     const importedA902 = await SpaceModel.findOne({ code: 'A902' });
     expect(importedA902?.floorId.toString()).toBe(importedA901?.floorId.toString());
     expect(importedA902?.attributes.wifi.state).toBe('not_installed');
+    // R2-022: importer writes carry the importedAt provenance marker.
+    expect(importedA901?.importedAt).toBeInstanceOf(Date);
+    expect(importedA902?.importedAt).toBeInstanceOf(Date);
 
     // A user edits A901 through the API; a re-import must skip it untouched.
     await request(app)
@@ -561,6 +564,23 @@ describe('spaces Excel import/export (T043/T044)', () => {
     expect(reimported.body).toMatchObject({ upsertedCount: 1, skippedUserModifiedCount: 1 });
     const preserved = await SpaceModel.findOne({ code: 'A901' });
     expect(preserved?.attributes.wifi.state).toBe('not_installed');
+
+    // R2-022: a later seed run must skip imported (not just user-edited)
+    // rows. A902 has no userModifiedAt, so this proves importedAt protects it.
+    const { emptySeedCounts, upsertSeededDocument } = await import(
+      '../src/seed/seed-upsert.js'
+    );
+    const counts = emptySeedCounts();
+    await upsertSeededDocument(
+      SpaceModel,
+      { code: 'A902' },
+      { nameAr: 'قيمة الزرع التي يجب ألا تكتب' },
+      counts,
+    );
+    expect(counts.skippedUserModified).toBe(1);
+    const afterSeed = await SpaceModel.findOne({ code: 'A902' });
+    expect(afterSeed?.nameAr).not.toBe('قيمة الزرع التي يجب ألا تكتب');
+    expect(afterSeed?.importedAt).toBeInstanceOf(Date);
   });
 
   it('rejects a column-shifted row with a loud Arabic row error and imports nothing from it', async () => {

@@ -588,6 +588,8 @@ describe('Excel import & export (T052/T053)', () => {
     expect(rack?.quantity).toBe(99);
     expect(rack?.status).toBe('delivered_not_approved');
     expect(rack?.rawSourceStatus).toBe('Delivered');
+    // R2-022: importer writes carry the importedAt provenance marker.
+    expect(rack?.importedAt).toBeInstanceOf(Date);
     const camera = await EquipmentItemModel.findById(cameraItemId).lean();
     expect(camera?.quantity).toBe(51);
 
@@ -597,6 +599,22 @@ describe('Excel import & export (T052/T053)', () => {
     }).lean();
     expect(internet?.responsibleVendorId).toBeNull();
     expect(internet?.status).toBe('operating');
+    expect(internet?.importedAt).toBeInstanceOf(Date);
+
+    // R2-022: a later seed run must skip imported (not just user-edited) rows.
+    // This rack has no userModifiedAt, so importedAt is what protects it.
+    const { emptySeedCounts, upsertSeededDocument } = await import('../src/seed/seed-upsert.js');
+    const counts = emptySeedCounts();
+    await upsertSeededDocument(
+      EquipmentItemModel,
+      { seedKey: 'DC:rack-42u:r16' },
+      { quantity: 1 },
+      counts,
+    );
+    expect(counts.skippedUserModified).toBe(1);
+    expect(
+      (await EquipmentItemModel.findOne({ seedKey: 'DC:rack-42u:r16' }))?.quantity,
+    ).toBe(99);
   });
 
   it('exports the bilingual MOHESR workbook and records a report audit entry', async () => {

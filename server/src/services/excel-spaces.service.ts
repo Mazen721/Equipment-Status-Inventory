@@ -189,9 +189,10 @@ async function upsertImportedSpace(
   );
   if (existing != null) {
     // User-edit preservation (FR-024): an import never overwrites a record
-    // a user has already modified through the API. Import writes themselves
-    // deliberately do NOT stamp userModifiedAt — the import channel stays
-    // re-runnable until a real user edit locks the record.
+    // a user has already modified through the API. Import writes stamp
+    // `importedAt` (R2-022) instead of `userModifiedAt`: the import channel
+    // stays re-runnable, while a later seed run treats the record as
+    // user-supplied and never overwrites it.
     if (existing.userModifiedAt != null) return 'skipped';
     existing.set({
       floorId: floor._id,
@@ -202,6 +203,7 @@ async function upsertImportedSpace(
       areaSqm: parsed.areaSqm,
       attributes: parsed.attributes,
       peripheralsSummary: parsed.peripheralsSummary,
+      importedAt: new Date(),
     });
     await existing.save(session ? { session } : undefined);
     return 'upserted';
@@ -220,6 +222,7 @@ async function upsertImportedSpace(
         attributes: parsed.attributes,
         peripheralsSummary: parsed.peripheralsSummary,
         seededFromSource: false,
+        importedAt: new Date(),
       },
     ],
     session ? { session } : undefined,

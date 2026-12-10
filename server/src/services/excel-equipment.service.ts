@@ -90,6 +90,7 @@ async function upsertImportedDcItem(
           rawExpectedDateNote: parsed.rawExpectedDateNote,
           notes: parsed.notes,
           seededFromSource: false,
+          importedAt: new Date(),
         },
       ],
       session ? { session } : undefined,
@@ -114,6 +115,7 @@ async function upsertImportedDcItem(
     expectedDate: parsed.expectedDate,
     rawExpectedDateNote: parsed.rawExpectedDateNote,
     notes: parsed.notes,
+    importedAt: new Date(),
   });
   await existing.save(session ? { session } : undefined);
   result.dcUpdatedCount += 1;
@@ -167,6 +169,7 @@ async function upsertImportedEquipmentItem(
       rawSourceStatus: parsed.rawSourceStatus,
       responsibleVendorId,
       notes: parsed.notes,
+      importedAt: new Date(),
     });
     await existing.save(session ? { session } : undefined);
     result.updatedCount += 1;
@@ -191,6 +194,7 @@ async function upsertImportedEquipmentItem(
         responsibleVendorId,
         notes: parsed.notes,
         seededFromSource: false,
+        importedAt: new Date(),
       },
     ],
     session ? { session } : undefined,
