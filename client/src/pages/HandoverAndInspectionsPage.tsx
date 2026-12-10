@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import {
   INSPECTION_STATUS_BADGES,
   OBSTACLE_SEVERITY_BADGES,
@@ -19,6 +20,12 @@ import ProgressBar from '../components/ui/ProgressBar.js';
 import StatusBadge from '../components/ui/StatusBadge.js';
 import { ApiError, apiGet, apiPatch, apiPost, apiPostForm } from '../lib/api-client.js';
 import { useAuth } from '../lib/auth-context.js';
+import {
+  hasScopeFilters,
+  resolveInitialHandoverTab,
+  scopeFiltersFromSearchParams,
+  type HandoverTabKey,
+} from '../lib/handover-query.js';
 import { offlineDb, type AssignedPointCacheRow } from '../offline/db.js';
 import {
   enqueueOfflineOperation,
@@ -60,7 +67,7 @@ const OBSTACLE_CATEGORY_SUGGESTIONS = [
   'أخرى',
 ] as const;
 
-type TabKey = 'plans' | 'points' | 'inspect';
+type TabKey = HandoverTabKey;
 
 interface ReferenceData {
   buildings: BuildingListItem[];
@@ -83,9 +90,20 @@ function formatDate(value: string | Date | undefined): string {
 export default function HandoverAndInspectionsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
-  const [tab, setTab] = useState<TabKey>(user?.role === 'inspector' ? 'inspect' : 'plans');
+  const [searchParams] = useSearchParams();
+  const scopeFilters = scopeFiltersFromSearchParams(searchParams);
+  const scoped = hasScopeFilters(scopeFilters);
+  const [tab, setTab] = useState<TabKey>(() =>
+    resolveInitialHandoverTab(user?.role, scopeFilters),
+  );
   const [refs, setRefs] = useState<ReferenceData>(EMPTY_REFS);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // A matrix-cell navigation can land here while the page is already mounted:
+  // always surface the filtered point list when scope parameters arrive.
+  useEffect(() => {
+    if (scoped) setTab('points');
+  }, [scoped, scopeFilters.buildingId, scopeFilters.systemId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -164,7 +182,14 @@ export default function HandoverAndInspectionsPage() {
         <PlansTab refs={refs} isAdmin={isAdmin} buildingName={buildingName} systemName={systemName} />
       )}
       {tab === 'points' && (
-        <PointsTab refs={refs} isAdmin={isAdmin} buildingName={buildingName} systemName={systemName} />
+        <PointsTab
+          refs={refs}
+          isAdmin={isAdmin}
+          buildingName={buildingName}
+          systemName={systemName}
+          initialBuildingId={scopeFilters.buildingId}
+          initialSystemId={scopeFilters.systemId}
+        />
       )}
       {tab === 'inspect' && <InspectTab refs={refs} buildingName={buildingName} systemName={systemName} />}
     </div>
@@ -452,15 +477,32 @@ function PointsTab({
   isAdmin,
   buildingName,
   systemName,
+  initialBuildingId,
+  initialSystemId,
 }: {
   refs: ReferenceData;
   isAdmin: boolean;
   buildingName: (id: string) => string;
   systemName: (id: string) => string;
+  initialBuildingId: string;
+  initialSystemId: string;
 }) {
   const [points, setPoints] = useState<HandoverPointListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [filters, setFilters] = useState({ buildingId: '', systemId: '', status: '' });
+  const [filters, setFilters] = useState({
+    buildingId: initialBuildingId,
+    systemId: initialSystemId,
+    status: '',
+  });
+
+  // Keep the selects in sync when the URL scope changes without unmounting.
+  useEffect(() => {
+    setFilters((current) => ({
+      ...current,
+      buildingId: initialBuildingId,
+      systemId: initialSystemId,
+    }));
+  }, [initialBuildingId, initialSystemId]);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<HandoverPointListItem | null>(null);
   const [importSummary, setImportSummary] = useState<string | null>(null);

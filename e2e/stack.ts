@@ -42,6 +42,8 @@ export const ADMIN_USERNAME = 'admin';
 export const ADMIN_PASSWORD = 'E2eAdmin!2026';
 export const INSPECTOR_USERNAME = 'inspector';
 export const INSPECTOR_PASSWORD = 'E2eInsp!2026';
+export const EXECUTIVE_USERNAME = 'executive';
+export const EXECUTIVE_PASSWORD = 'E2eExec!2026';
 export const PLAN_TITLE = 'مخطط تحقق Playwright';
 
 export interface StackInfo {
@@ -206,6 +208,7 @@ export async function startStack(): Promise<void> {
   const seedDemoPassword = await demoPassword();
   const adminToken = await loginAndRotate(ADMIN_USERNAME, seedDemoPassword, ADMIN_PASSWORD);
   await loginAndRotate(INSPECTOR_USERNAME, seedDemoPassword, INSPECTOR_PASSWORD);
+  await loginAndRotate(EXECUTIVE_USERNAME, seedDemoPassword, EXECUTIVE_PASSWORD);
   const info = await seedFloorPlan(adminToken);
   await fs.writeFile(STACK_INFO_PATH, JSON.stringify(info));
 

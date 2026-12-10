@@ -6,6 +6,8 @@ import {
   ADMIN_PASSWORD,
   API_BASE,
   ADMIN_USERNAME,
+  EXECUTIVE_PASSWORD,
+  EXECUTIVE_USERNAME,
   INSPECTOR_PASSWORD,
   INSPECTOR_USERNAME,
   STACK_INFO_PATH,
@@ -156,6 +158,93 @@ test.describe('route matrix, shell rules and brand (admin)', () => {
       .locator('.shell-desktop-only .glass-nav')
       .evaluate((header) => header.getBoundingClientRect().height);
     expect(headerHeight).toBeLessThanOrEqual(84);
+  });
+
+  // R2-001 regression gate: at both desktop widths, for each of the three
+  // roles, every nav link must be fully inside the nav box with no horizontal
+  // scroll. This is what the audit measured as broken (links clipped to 0px).
+  test('R2-001: every role sees all nine nav links fully inside a non-scrolling nav', async (
+    { browser },
+    testInfo,
+  ) => {
+    test.skip(!testInfo.project.name.startsWith('desktop'), 'desktop widths only');
+    const roles = [
+      { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
+      { username: INSPECTOR_USERNAME, password: INSPECTOR_PASSWORD },
+      { username: EXECUTIVE_USERNAME, password: EXECUTIVE_PASSWORD },
+    ];
+    for (const role of roles) {
+      const roleContext = await browser.newContext({
+        viewport: testInfo.project.use.viewport,
+      });
+      const rolePage = await roleContext.newPage();
+      try {
+        await loginAs(rolePage, role.username, role.password);
+        await rolePage.goto('/');
+        await settle(rolePage);
+        const metrics = await rolePage
+          .locator('nav[aria-label="التنقل الرئيسي"]')
+          .evaluate((nav) => {
+            const navRect = nav.getBoundingClientRect();
+            return {
+              scrollWidth: nav.scrollWidth,
+              clientWidth: nav.clientWidth,
+              left: navRect.left,
+              right: navRect.right,
+              links: Array.from(nav.querySelectorAll('a')).map((link) => {
+                const rect = link.getBoundingClientRect();
+                return { left: rect.left, right: rect.right, width: rect.width };
+              }),
+            };
+          });
+        const label = `${role.username} @ ${testInfo.project.name}`;
+        expect(metrics.scrollWidth, label).toBeLessThanOrEqual(metrics.clientWidth);
+        expect(metrics.links.length, label).toBeGreaterThanOrEqual(9);
+        for (const link of metrics.links) {
+          expect(link.width, label).toBeGreaterThan(0);
+          expect(link.left, label).toBeGreaterThanOrEqual(metrics.left - 0.5);
+          expect(link.right, label).toBeLessThanOrEqual(metrics.right + 0.5);
+        }
+        expect(await overflowAmount(rolePage), label).toBeLessThanOrEqual(0);
+        const headerHeight = await rolePage
+          .locator('.shell-desktop-only .glass-nav')
+          .evaluate((header) => header.getBoundingClientRect().height);
+        expect(headerHeight, label).toBeLessThanOrEqual(80.5);
+      } finally {
+        await roleContext.close();
+      }
+    }
+  });
+
+  // R2-002 regression gate: the dashboard matrix cell URL must land on the
+  // points tab with both scope filters applied.
+  test('R2-002: handover URL scope parameters open the filtered points tab', async ({}, testInfo) => {
+    test.skip(!testInfo.project.name.startsWith('desktop'), 'desktop widths only');
+    const scope = await page.evaluate(async (apiBase) => {
+      const token = localStorage.getItem('mnu-auth-token');
+      const headers = { Authorization: `Bearer ${token}` };
+      const [buildingsResponse, systemsResponse] = await Promise.all([
+        fetch(`${apiBase}/api/buildings`, { headers }),
+        fetch(`${apiBase}/api/systems`, { headers }),
+      ]);
+      const buildings = (await buildingsResponse.json()) as { buildings: { id: string }[] };
+      const systems = (await systemsResponse.json()) as { systems: { id: string }[] };
+      return { buildingId: buildings.buildings[0]!.id, systemId: systems.systems[0]!.id };
+    }, API_BASE);
+    await page.goto(
+      `/handover?buildingId=${encodeURIComponent(scope.buildingId)}&systemId=${encodeURIComponent(scope.systemId)}`,
+    );
+    await settle(page);
+    await expect(page.getByRole('tab', { name: 'نقاط الاستلام' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('select[aria-label="تصفية بالمبنى"]')).toHaveValue(
+      scope.buildingId,
+    );
+    await expect(page.locator('select[aria-label="تصفية بالنظام"]')).toHaveValue(
+      scope.systemId,
+    );
   });
 
   test('mobile: dock targets >= 44px and content clears the dock', async ({}, testInfo) => {
